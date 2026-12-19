@@ -18,7 +18,6 @@ env/
 *.pem
 *.key
 secrets/
-.streamlit/secrets.toml
 
 # Test / tooling caches
 .pytest_cache/
