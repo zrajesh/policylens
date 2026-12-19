@@ -33,7 +33,10 @@ export async function waitForRun(eventId, { signal } = {}) {
     if (signal?.aborted) throw new Error('Cancelled')
     const { status = 'Unknown', output = null } = await request(`/api/runs/${eventId}`, { signal })
     if (DONE.has(status)) return output
-    if (FAILED.has(status)) throw new Error(`Run ${status.toLowerCase()}`)
+    if (FAILED.has(status)) {
+      const { message = `Run ${status.toLowerCase()}` } = output ?? {}
+      throw new Error(message)
+    }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
   }
   throw new Error('Timed out waiting for the result')
