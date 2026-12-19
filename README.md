@@ -1,56 +1,150 @@
-# production-rag
+# PolicyLens
 
-A production-grade Retrieval-Augmented Generation (RAG) app. Upload PDFs, then ask questions answered from their content.
+**Understand your health insurance policy in seconds.** Upload your policy, ask questions in plain language, and get clear answers that cite the exact clause they come from.
 
-## Stack
+> **Status:** early development. The core RAG pipeline (PDF ingestion, vector search, Q&A) runs end to end. The full product described below is being built in milestones. See the [roadmap](#roadmap).
 
-- **FastAPI** + **Uvicorn**: API server
-- **Inngest**: durable, observable workflows for ingestion and querying (throttling, rate limits, retries)
-- **LlamaIndex**: PDF loading and chunking
-- **OpenAI**: embeddings (`text-embedding-3-small`) and answers (`gpt-4o-mini`)
-- **Qdrant**: vector database
-- **React** (Vite): frontend
+> **Disclaimer:** PolicyLens explains insurance documents. It does not provide medical advice and does not make claim decisions. Always confirm coverage with your insurer.
+
+---
+
+## Why PolicyLens
+
+Health insurance policies run to 30–80 pages of legal language. The details that decide what you actually pay (sub-limits, co-pays, room-rent caps, waiting periods, exclusions) are scattered across sections and tables. Most people find out what isn't covered when a claim is rejected.
+
+PolicyLens reads your policy for you:
+
+- **Ask anything:** *"Is cataract surgery covered?"*, *"What's my waiting period for diabetes?"*, *"Do I pay anything for a private room?"*
+- **Get a clear verdict:** Covered · Partially covered · Not covered · Unclear.
+- **Verify every claim:** each answer cites the page and clause, and opens the policy with the text highlighted.
+- **No guessing:** if the policy doesn't answer the question, PolicyLens says so instead of making something up.
+
+## Features
+
+| Feature | Description | Status |
+|---|---|---|
+| PDF ingestion | Upload policy PDFs; parsed, chunked, embedded and indexed through durable workflows | ✅ Working |
+| Q&A over your documents | Retrieval-augmented answers with sources | ✅ Working |
+| Accounts and privacy | Email OTP / Google sign-in, per-user isolation, consent, retention, export and delete | 🛠 Planned (M1) |
+| Policy summary card | Key numbers (sum insured, co-pay, room rent, waiting periods) extracted automatically with sources | 🛠 Planned (M1) |
+| Cited, streamed answers | Verdict + conditions + clause-level citations, streamed token by token | 🛠 Planned (M1) |
+| Document viewer | Click a citation to open the page with the clause highlighted | 🛠 Planned (M1) |
+| Safety guardrails | Medical-advice redirect, emergency detection, prompt-injection defense | 🛠 Planned (M1) |
+| Hybrid search + reranking | Dense + sparse retrieval, cross-encoder reranking, exclusion-aware retrieval | 🛠 Planned (M2) |
+| Claim readiness checker | Required documents, timelines and risk flags for a planned treatment | 🗓 M3 |
+| Bill vs. policy check | Upload a hospital bill; see which items are likely payable and why | 🗓 M3 |
+| Compare policies | Side-by-side limits, waiting periods and exclusions | 🗓 M3 |
+| Hindi support | Ask and get answers in Hindi | 🗓 M3 |
 
 ## How it works
 
-1. The frontend uploads a PDF to `POST /api/upload`. The backend stores it and sends a `rag/ingest_pdf` event.
-2. Inngest runs the ingest function: load and chunk the PDF, embed the chunks, upsert them into Qdrant.
-3. A question goes to `POST /api/query`, which sends a `rag/query_pdf_ai` event.
-4. Inngest runs the query function: embed the question, search Qdrant, and ask the LLM using the retrieved context.
-5. The frontend polls `GET /api/runs/{event_id}` until the run finishes and shows the result.
+### Ingestion
+
+```mermaid
+flowchart LR
+    A[Upload PDF] --> B[Validate + scan]
+    B --> C[Layout-aware parse + OCR]
+    C --> D[Detect sections + clauses]
+    D --> E[Chunk by clause + add context]
+    E --> F[Embed dense + sparse]
+    F --> G[(Qdrant)]
+    D --> H[Extract key fields]
+    H --> I[(PostgreSQL)]
+```
+
+Each step runs as a retryable, idempotent [Inngest](https://www.inngest.com/) step, so a failure in one stage never leaves a policy half-indexed.
+
+### Answering a question
+
+```mermaid
+flowchart LR
+    Q[Question] --> S{Safety check}
+    S -->|emergency / medical advice| R[Redirect]
+    S -->|ok| W[Rewrite + normalize terms]
+    W --> H[Hybrid search<br/>scoped to your policy]
+    H --> X[Add exclusions +<br/>waiting periods]
+    X --> K[Rerank]
+    K --> L[LLM: structured answer]
+    L --> V{Citations verified?}
+    V -->|yes| A[Stream answer + citations]
+    V -->|no| U[Unclear / refuse]
+```
+
+The answer is checked against its citations before it's shown. The most common failure in insurance Q&A, finding the coverage clause but missing the exclusion that overrides it, is handled by always pulling the relevant exclusion and waiting-period clauses into context.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[React SPA] -->|HTTPS| API[FastAPI]
+    API -->|SSE| U
+    API --> PG[(PostgreSQL)]
+    API --> RD[(Redis)]
+    API --> QD[(Qdrant)]
+    API --> LLM[LLM provider]
+    API -->|events| ING[Inngest]
+    ING --> WK[Workers<br/>parse · OCR · extract · embed]
+    WK --> S3[(S3 + KMS)]
+    WK --> QD
+    WK --> PG
+```
+
+- **Ingestion and heavy jobs** run on Inngest: durable, retryable and observable.
+- **Interactive Q&A** runs in the API and streams over Server-Sent Events.
+- **Tenant isolation** is enforced server-side: every vector search is filtered by the authenticated user's ID.
+- **The LLM sits behind an adapter**, so the provider can be swapped for a self-hosted model where data residency requires it.
+
+## Tech stack
+
+**Backend:** Python 3.13 · FastAPI · Inngest · Qdrant · LlamaIndex · OpenAI · PostgreSQL *(planned)* · Redis *(planned)* · Docling *(planned)* · Presidio *(planned)* · Langfuse *(planned)*
+
+**Frontend:** React · Vite · TanStack Query & Router *(planned)* · Tailwind CSS *(planned)* · Radix UI *(planned)* · Motion *(planned)* · pdf.js *(planned)*
+
+**Infrastructure:** Docker · Docker Compose · GitHub Actions *(planned)* · Terraform + AWS *(planned)*
+
+The full stack rationale is in the [product requirements](docs/PRD.md#8-technical-stack).
 
 ## Project structure
 
 ```
 .
-├── main.py             # FastAPI app and Inngest functions
-├── api.py              # Upload, query and run status endpoints
-├── data_loader.py      # PDF loading, chunking, embeddings
-├── vector_db.py        # Qdrant storage wrapper
-├── custom_types.py     # Pydantic models
-├── frontend/           # React app (Vite), served by nginx in Docker
-├── Dockerfile          # Backend image
-├── docker-compose.yml  # Qdrant, Inngest dev server, backend, frontend
-└── .env.example        # Environment variable template
+├── main.py               # FastAPI app and Inngest functions (ingest, query)
+├── api.py                # Upload, query and run-status endpoints
+├── data_loader.py        # PDF loading, chunking, embeddings
+├── vector_db.py          # Qdrant storage wrapper
+├── custom_types.py       # Pydantic models
+├── frontend/             # React app (Vite), served by nginx in Docker
+├── docs/
+│   ├── PRD.md            # Product requirements
+│   └── UI_DESIGN.md      # Design system, screens, motion, accessibility
+├── Dockerfile            # Backend image
+├── docker-compose.yml    # Qdrant, Inngest dev server, backend, frontend
+└── .env.example          # Environment variable template
 ```
 
-## Run with Docker
+## Getting started
+
+### Prerequisites
+- Docker with Compose
+- An OpenAI API key with available credit
+
+### Run with Docker
 
 ```bash
-git clone https://github.com/zrajesh/production-rag.git
-cd production-rag
-cp .env.example .env        # add your OPENAI_API_KEY
+git clone https://github.com/zrajesh/policylens.git
+cd policylens
+cp .env.example .env          # add your OPENAI_API_KEY
 docker compose up -d --build
 ```
 
 | Service | URL |
 |---|---|
 | App | http://localhost:8080 |
-| API | http://localhost:8000/docs |
+| API docs | http://localhost:8000/docs |
 | Inngest dashboard | http://localhost:8288 |
 | Qdrant dashboard | http://localhost:6333/dashboard |
 
-## Run without Docker
+### Run without Docker
 
 Requires Python 3.13+, [uv](https://docs.astral.sh/uv/) and Node.js.
 
@@ -64,3 +158,38 @@ npx inngest-cli@latest dev -u http://127.0.0.1:8000/api/inngest --no-discovery
 
 cd frontend && npm install && npm run dev   # UI on :5173, proxies /api to :8000
 ```
+
+## Roadmap
+
+| Milestone | Scope |
+|---|---|
+| **M0: Foundation** ✅ | FastAPI + Inngest + Qdrant + React skeleton, Docker setup |
+| **M1: MVP** | Auth, policy library, summary card, streamed cited answers, document viewer, guardrails, privacy center, evaluation set v1 |
+| **M2: Quality** | Hybrid search + reranking, contextual retrieval, exclusion-aware retrieval, tracing, feedback loop |
+| **M3: Claims** | Claim readiness, bill check, policy comparison, Hindi, ops console |
+| **M4: Launch** | Security review, load testing, AWS deployment, notifications |
+
+## Quality and evaluation
+
+Changes to prompts, models, chunking or retrieval are gated by an evaluation suite:
+
+| Metric | Target |
+|---|---|
+| Retrieval recall@8 | ≥ 0.90 |
+| Faithfulness | ≥ 0.95 |
+| Verdict accuracy | ≥ 0.90 |
+| Exclusion-miss rate | ≤ 2% |
+| Correct refusals | ≥ 0.95 |
+| Medical-advice leaks | 0 |
+
+## Privacy and security
+
+- Every user's documents and vectors are isolated, with authorization checked on every request.
+- Encryption in transit and at rest. Personal and health information is redacted from logs and traces.
+- Data is stored in-region, and users control retention, export and deletion.
+- Development uses only public policy wordings and synthetic data.
+
+## Documentation
+
+- [Product requirements (PRD)](docs/PRD.md): problem, users, features, RAG pipeline, API, data model, NFRs, evaluation, roadmap
+- [UI design document](docs/UI_DESIGN.md): design principles, tokens, screens, motion, performance budgets, accessibility
