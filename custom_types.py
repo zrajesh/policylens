@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -32,4 +34,4 @@ class EventAccepted(BaseModel):
 
 class RunStatus(BaseModel):
     status: str
-    output: dict | None = None
+    output: Any = None

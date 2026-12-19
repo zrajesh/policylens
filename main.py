@@ -9,6 +9,7 @@ import os
 import datetime
 from data_loader import load_and_chunk_pdf, embed_texts
 from vector_db import QdrantStorage
+from api import build_router
 from custom_types import RAGQueryResult, RAGSearchResult, RAGUpsertResult, RAGChunkAndSrc
 
 load_dotenv()
@@ -16,7 +17,7 @@ load_dotenv()
 inngest_client = inngest.Inngest(
     app_id="rag_app",
     logger=logging.getLogger("uvicorn"),
-    is_production=False,
+    is_production=os.getenv("INNGEST_DEV", "1") != "1",
     serializer=inngest.PydanticSerializer()
 )
 
@@ -98,6 +99,7 @@ async def rag_query_pdf_ai(ctx: inngest.Context):
     answer = res["choices"][0]["message"]["content"].strip()
     return {"answer": answer, "sources": found.sources, "num_contexts": len(found.contexts)}
 
-app = FastAPI()
+app = FastAPI(title="production-rag")
+app.include_router(build_router(inngest_client))
 
 inngest.fast_api.serve(app, inngest_client, [rag_ingest_pdf, rag_query_pdf_ai])
