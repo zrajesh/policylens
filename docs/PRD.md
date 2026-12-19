@@ -66,14 +66,19 @@ It is built on a production-grade Retrieval-Augmented Generation (RAG) pipeline:
 Priority: **P0** = MVP (v1), **P1** = v2, **P2** = later.
 
 ### F1. Accounts and authentication — P0
-- Sign in with an email one-time password (OTP) or Google OAuth. No passwords in v1.
-- Sessions in httpOnly, Secure, SameSite cookies. Short-lived session plus a rotating refresh token, revocable server-side.
+- **Email and password** sign-up and sign-in, and **Continue with Google** (OAuth 2.0 / OpenID Connect). No one-time-password (OTP) login.
+- Passwords: minimum 10 characters, checked against known-breached passwords (k-anonymity range lookup), hashed with **argon2id**. Never logged or returned.
+- **Email verification** by a signed, single-use link (expires in 24 hours) before the first upload.
+- **Forgot password** by a signed, single-use reset link (expires in 30 minutes). A reset revokes all other sessions.
+- The same email signed up both ways is linked to one account only after the email is verified.
+- Sessions in httpOnly, Secure, `SameSite=Lax` cookies, first-party (the frontend and API share one domain). Short-lived session plus a rotating refresh token, revocable server-side. "Sign out other devices" in settings.
 - Logout revokes the session on the server and clears the client cache.
-- Rate-limited auth endpoints (OTP send and verify).
-- **Acceptance:** an unauthenticated request to any `/api/v1` resource returns 401. A user can never read another user's policy, document, conversation or vector.
+- Brute-force protection: per-IP and per-account rate limits on sign-in, sign-up and reset, progressive delays, and the same generic error for a wrong email or a wrong password.
+- **Passkeys (WebAuthn)** as an extra sign-in method: P1.
+- **Acceptance:** an unauthenticated request to any `/api/v1` resource returns 401. A user can never read another user's policy, document, conversation or vector. Ten failed sign-ins for one account within 15 minutes trigger a cooldown.
 
 ### F2. Policy library — P0
-- Upload PDF policy documents (wording, schedule, endorsements or riders), up to 25 MB each.
+- Upload PDF policy documents (wording, schedule, endorsements or riders), up to 25 MB each. Files go **directly to object storage** through a short-lived signed upload URL, never through the API (serverless functions cap request bodies at 4.5 MB).
 - Group documents into a **policy** (one policy = wording + schedule + endorsements).
 - Live processing status: uploaded → scanning → parsing → indexing → ready, or failed with a reason and retry.
 - Duplicate detection by file hash, without the re-upload being silently dropped.
@@ -157,8 +162,8 @@ Priority: **P0** = MVP (v1), **P1** = v2, **P2** = later.
 
 ### 7.1 Ingestion (asynchronous, Inngest)
 1. **Validate:** type, size, PDF header, SHA-256 hash, malware scan.
-2. **Store:** original file in object storage, encrypted with KMS, under a per-user prefix.
-3. **Parse:** layout-aware parsing (Docling) that keeps tables. OCR for scanned pages.
+2. **Store:** original file in private object storage (Cloudflare R2), encrypted at rest, under a per-user prefix. The browser uploads it directly with a signed URL; the API confirms the upload, then sends `document/uploaded`.
+3. **Parse:** layout-aware parsing that keeps tables, with OCR for scanned pages, through a managed document-parsing API (for example LlamaParse, Azure AI Document Intelligence or Mistral OCR) behind a `Parser` adapter. Self-hosted Docling and Tesseract are the fallback, run in a container worker (see [Deployment](#9-deployment)).
 4. **Structure:** detect sections (Definitions, Coverage, Exclusions, Waiting Periods, Claims Procedure, Schedule) and clause numbers.
 5. **Chunk:** by section and clause, never across sections. Target 300–800 tokens. Tables are kept whole and also converted to text rows.
 6. **Contextualize:** prepend a short context to each chunk, for example "From the Exclusions section of Plan X, clause 4.2", before embedding. This is the contextual retrieval technique.
@@ -216,56 +221,100 @@ Priority: **P0** = MVP (v1), **P1** = v2, **P2** = later.
 |---|---|
 | API | FastAPI + Uvicorn (Python 3.13), Pydantic v2 |
 | Workflows | Inngest: ingestion, extraction, bill check, comparison, retention jobs, scheduled evaluations |
-| Relational data | PostgreSQL 16, SQLAlchemy 2 (async), Alembic migrations |
+| Relational data | PostgreSQL 16 on Neon (serverless, connection pooling, branch per preview deployment), SQLAlchemy 2 (async), Alembic migrations |
 | Vector store | Qdrant: dense + sparse (hybrid) vectors, payload filters, snapshots |
-| Cache and rate limits | Redis: rate limiting, semantic answer cache, session revocation list |
-| Object storage | Amazon S3 with SSE-KMS and lifecycle rules |
-| Parsing and OCR | Docling (layout and tables), Tesseract or PaddleOCR (scans), pypdf (fallback) |
-| Embeddings | `text-embedding-3-large` (or a self-hosted bge-m3 for dense + sparse) |
-| Reranking | Cohere Rerank or a self-hosted `bge-reranker-v2-m3` |
+| Cache and rate limits | Upstash Redis (serverless, HTTP-based): rate limiting, semantic answer cache, session revocation list |
+| Object storage | Cloudflare R2 (S3-compatible, no egress fees), private buckets, signed URLs, lifecycle rules |
+| Parsing and OCR | Managed parsing API behind a `Parser` adapter (LlamaParse, Azure AI Document Intelligence or Mistral OCR); pypdf for simple text PDFs; self-hosted Docling + Tesseract as the container fallback |
+| Embeddings | `text-embedding-3-large` (dense) + BM25 sparse vectors computed with Qdrant's built-in support |
+| Reranking | Cohere Rerank API (or Jina Reranker) behind a `Reranker` adapter |
 | LLM | Provider with zero data retention, in-region where possible (Azure OpenAI, or Claude via AWS Bedrock). The provider sits behind an adapter so it can be swapped |
 | PII and PHI | Microsoft Presidio + custom recognizers (policy number, Aadhaar, PAN, phone) |
-| Auth | Email OTP + Google OAuth, server-side sessions, argon2 for any stored secrets |
+| Auth | Email + password (argon2id) and Google OAuth (Authlib), server-side sessions in httpOnly cookies, signed single-use email links for verification and reset, transactional email through Resend; passkeys (WebAuthn) in P1 |
 | Observability | OpenTelemetry, structlog (JSON logs with request IDs), Langfuse (LLM traces), Prometheus and Grafana |
 | Evaluation | RAGAS, DeepEval, promptfoo (adversarial), custom metrics |
 | CI/CD | GitHub Actions: lint, type-check, tests, evaluation gate, image build, deploy |
-| Infrastructure | Docker, Terraform, AWS `ap-south-1` (ECS Fargate, RDS, ElastiCache, S3, CloudFront), Qdrant Cloud in the same region, Inngest Cloud |
+| Hosting | **Vercel** for the frontend and the FastAPI backend (Python functions with Fluid compute); **Cloudflare** for R2 storage, DNS, WAF and, if needed, a Containers worker for heavy parsing. See [Deployment](#9-deployment) |
+| Managed services | Neon (Postgres), Upstash (Redis), Qdrant Cloud, Inngest Cloud, Langfuse Cloud, Resend (email) |
+| Local development | Docker Compose (Postgres, Redis, Qdrant, Inngest dev server, MinIO for R2) |
 
-## 9. Architecture
+## 9. Deployment
+
+### 9.1 Can the whole stack run on Vercel?
+
+**Yes, with one condition: the heavy ML steps run through managed APIs instead of inside our functions.**
+
+| Part | Runs on | Notes |
+|---|---|---|
+| React SPA | Vercel (static, global CDN) | Built with Vite; preview deployment per pull request |
+| FastAPI API | Vercel Python Function (Fluid compute) | Zero-config FastAPI; SSE streaming for answers; region pinned near users |
+| Inngest functions | Same Vercel Python function (`/api/inngest`) | Inngest Cloud calls each step as a separate invocation, so no single invocation runs long |
+| Object storage | Cloudflare R2 | Browser uploads directly with signed URLs |
+| Postgres · Redis · vectors | Neon · Upstash · Qdrant Cloud | All serverless or managed, all have Vercel or HTTP integrations |
+| Parsing, OCR, reranking | Managed APIs | Keeps the function bundle small and avoids system packages |
+
+**Vercel limits that shape this design** (Python functions, at the time of writing):
+- **Bundle size:** 500 MB uncompressed standard, up to 5 GB with the Large Functions beta. Libraries like PyTorch, Docling models or local rerankers don't fit comfortably, so they stay out of the function.
+- **Duration:** 300 s by default with Fluid compute; up to 800 s on Pro. Fine for streamed answers and for single Inngest steps.
+- **Request body:** 4.5 MB. Uploads therefore go straight to R2, never through the API.
+- **No system packages:** binaries like Tesseract can't be installed. OCR has to be a managed API or run elsewhere.
+
+### 9.2 Fallback: Vercel + Cloudflare Containers
+
+If the managed parsing API is too costly or not accurate enough on real policies, move only **ingestion parsing** to a **Cloudflare Container** running the existing Docker image with Docling and Tesseract (instances up to 4 vCPU, 12 GiB memory, 20 GB disk). The container mounts R2 directly and is invoked from the Inngest parse step. It scales to zero when idle. Everything else stays on Vercel.
+
+### 9.3 Why not Cloudflare only
+
+It's possible: frontend on Workers static assets, and the API plus workers in Containers. But Python Workers run on Pyodide and can't load FastAPI's native dependencies, so the whole backend would have to live in Containers, with cold starts and more configuration to own. It's a reasonable later option if costs favour it, not the starting point.
+
+### 9.4 Environments
+| Environment | Frontend + API | Data |
+|---|---|---|
+| Local | Docker Compose | Local Postgres, Redis, Qdrant, MinIO, Inngest dev server |
+| Preview (per pull request) | Vercel preview deployment | Neon branch, separate Qdrant collection, Inngest branch environment |
+| Production | Vercel production | Neon main, Qdrant Cloud, Upstash, R2 production bucket |
+
+**Data residency:** pin the Vercel function region and choose each provider's region closest to users (Mumbai where offered). Confirm every provider's regions and data-processing terms before launch.
+
+## 10. Architecture
 
 ```mermaid
 flowchart LR
-    U[User browser<br/>React SPA] -->|HTTPS, cookies| CDN[CloudFront]
-    CDN --> API[FastAPI<br/>auth · rate limits · request IDs]
+    U[User browser<br/>React SPA] -->|HTTPS, first-party cookies| V[Vercel edge]
+    V --> API[FastAPI on Vercel Functions<br/>auth · rate limits · request IDs]
     API -->|SSE stream| U
-    API --> PG[(PostgreSQL)]
-    API --> R[(Redis)]
-    API --> Q[(Qdrant)]
+    U -->|signed upload| R2[(Cloudflare R2)]
+    API --> PG[(Neon Postgres)]
+    API --> RD[(Upstash Redis)]
+    API --> Q[(Qdrant Cloud)]
     API --> LLM[LLM provider<br/>zero retention]
-    API -->|events| ING[Inngest]
-    ING -->|steps| W[Workers<br/>parse · OCR · extract · embed]
-    W --> S3[(S3 + KMS)]
-    W --> Q
-    W --> PG
-    W --> LLM
-    API --> OBS[Langfuse · OTel · Grafana]
-    W --> OBS
+    API -->|events| ING[Inngest Cloud]
+    ING -->|invokes steps| API
+    API --> PARSE[Parsing + OCR API]
+    API --> RR[Rerank API]
+    ING -.->|fallback| CC[Cloudflare Container<br/>Docling + Tesseract]
+    CC --> R2
+    API --> OBS[Langfuse · OTel · logs]
 ```
 
 **Design decisions:**
 - **Ingestion and heavy jobs run on Inngest** (durable, retryable, observable). **Interactive Q&A runs in the API and streams over SSE**, because polling a workflow adds seconds of latency to every answer.
 - **Tenant isolation is enforced in the data layer:** every Qdrant query carries a `user_id` filter added server-side, never taken from the client.
-- **The LLM provider sits behind an adapter**, so moving to a self-hosted model for data residency doesn't change the pipeline.
+- **Every external capability sits behind an adapter** (LLM, parser, reranker, storage), so a provider can change without touching the pipeline.
+- **One domain for the frontend and API** (Vercel rewrites `/api/*` to the Python function), so session cookies are first-party and CORS isn't needed.
 
-## 10. Data model (core)
+## 11. Data model (core)
 
 | Table | Key columns |
 |---|---|
-| `users` | id, email, name, locale, created_at, deleted_at |
+| `users` | id, email, email_verified_at, password_hash (nullable for Google-only accounts), name, locale, created_at, deleted_at |
+| `oauth_accounts` | id, user_id, provider, provider_subject, created_at |
+| `auth_tokens` | id, user_id, purpose (verify_email, reset_password), token_hash, expires_at, used_at |
+| `login_attempts` | id, email_hash, ip_hash, succeeded, at |
 | `sessions` | id, user_id, refresh_hash, expires_at, revoked_at, user_agent |
 | `consents` | id, user_id, kind, version, granted_at, revoked_at |
 | `policies` | id, user_id, insurer, plan_name, policy_number_enc, period_start, period_end, status, active_version |
-| `documents` | id, policy_id, user_id, kind (wording, schedule, endorsement, bill, claim_form), s3_key, sha256, pages, version, status, error, created_at |
+| `documents` | id, policy_id, user_id, kind (wording, schedule, endorsement, bill, claim_form), storage_key, sha256, pages, version, status, error, created_at |
 | `policy_fields` | id, policy_id, version, key, value, unit, source_document_id, page, clause_id, confidence |
 | `conversations` | id, user_id, policy_id (nullable), title, created_at |
 | `messages` | id, conversation_id, role, content, answer_json, model, prompt_version, index_version, latency_ms, tokens_in, tokens_out, cost_usd |
@@ -276,17 +325,22 @@ flowchart LR
 
 Every list endpoint uses cursor pagination.
 
-## 11. API (v1, summary)
+## 12. API (v1, summary)
 
 All endpoints sit under `/api/v1`, require a session cookie, and are scoped to the authenticated user.
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/auth/otp/request` · `/auth/otp/verify` · `/auth/google` · `/auth/logout` | Authentication |
+| POST | `/auth/signup` · `/auth/login` · `/auth/logout` | Email and password sign-up, sign-in, sign-out |
+| POST | `/auth/verify-email` · `/auth/verify-email/resend` | Email verification by signed link |
+| POST | `/auth/password/forgot` · `/auth/password/reset` | Password reset by signed link |
+| GET | `/auth/google/start` · `/auth/google/callback` | Google OAuth (state + PKCE) |
+| GET/DELETE | `/auth/sessions` · `/auth/sessions/{id}` | List and revoke sessions |
 | GET | `/me` | Current user and consent state |
 | GET/POST | `/policies` | List (cursor) or create policies |
 | GET/PATCH/DELETE | `/policies/{id}` | Policy detail, rename, delete |
-| POST | `/policies/{id}/documents` | Upload a document (multipart) → 202 + document id |
+| POST | `/policies/{id}/documents` | Create a document and get a signed upload URL (expires in 10 minutes) |
+| POST | `/documents/{id}/complete` | Confirm the upload (size and hash checked) → 202, starts ingestion |
 | GET | `/documents/{id}` | Status and metadata |
 | GET | `/documents/{id}/file` | Short-lived signed URL for the viewer |
 | GET | `/documents/events` | SSE stream of processing status updates |
@@ -301,7 +355,7 @@ All endpoints sit under `/api/v1`, require a session cookie, and are scoped to t
 
 **Inngest events:** `document/uploaded`, `document/parsed`, `document/indexed`, `document/failed`, `policy/fields.extracted`, `bill/check.requested`, `account/deletion.requested`, `retention/sweep` (cron), `eval/nightly` (cron).
 
-## 12. Non-functional requirements
+## 13. Non-functional requirements
 
 | Area | Target |
 |---|---|
@@ -316,19 +370,19 @@ All endpoints sit under `/api/v1`, require a session cookie, and are scoped to t
 | Accessibility | WCAG 2.2 AA |
 | Cost | ≤ ₹2 average LLM cost per answered question; per-user daily budgets |
 
-## 13. Security, privacy and compliance
+## 14. Security, privacy and compliance
 
-- TLS everywhere, including service to service. Encryption at rest for Postgres, S3, Qdrant and backups.
-- Secrets in AWS Secrets Manager only. Nothing secret in git, images or logs.
+- TLS everywhere, including service to service. Encryption at rest for Postgres, R2, Qdrant and backups.
+- Secrets in Vercel and Cloudflare encrypted environment variables only, separate per environment. Nothing secret in git, images or logs.
 - PII and PHI redacted before text reaches logs, traces, analytics or the semantic cache.
 - Authorization checked on every resource access, plus an audit log entry.
-- Data residency: data stored and processed in-region (`ap-south-1`) for Indian users.
+- Data residency: choose the region closest to users for every provider (Mumbai where offered) and record each provider's data location and processing terms.
 - LLM providers on zero-data-retention terms. No training on user data.
 - Regulatory alignment: India DPDP Act 2023 (consent, purpose limitation, erasure), IRDAI guidelines for insurance information. Designed so HIPAA and GDPR controls can be added for other regions.
 - **Development and testing use only public policy wordings and synthetic data (Synthea). Never real user medical documents.**
 - Threat model reviewed before launch. OWASP Top 10 and OWASP Top 10 for LLM Applications are covered by tests.
 
-## 14. Evaluation
+## 15. Evaluation
 
 | Metric | Target |
 |---|---|
@@ -346,7 +400,7 @@ All endpoints sit under `/api/v1`, require a session cookie, and are scoped to t
 - **CI gate:** a change to prompts, models, chunking or retrieval cannot merge if any metric regresses beyond tolerance.
 - **Weekly human review** of sampled production answers.
 
-## 15. Success metrics
+## 16. Success metrics
 
 | Metric | Target (3 months after launch) |
 |---|---|
@@ -356,7 +410,7 @@ All endpoints sit under `/api/v1`, require a session cookie, and are scoped to t
 | Weekly returning users | ≥ 25% |
 | Policy processing success rate | ≥ 98% |
 
-## 16. Release plan
+## 17. Release plan
 
 | Milestone | Scope |
 |---|---|
@@ -364,23 +418,26 @@ All endpoints sit under `/api/v1`, require a session cookie, and are scoped to t
 | **M1: MVP** | F1–F7: auth, policy library, summary card, streamed cited Q&A, viewer, guardrails, privacy center; golden set v1; CI evaluation gate |
 | **M2: Quality** | Hybrid + rerank, contextual retrieval, exclusion-aware expansion, Langfuse, feedback and review (F11) |
 | **M3: Claims** | Claim readiness (F8), bill check (F9), compare (F10), Hindi (F12), ops console (F15) |
-| **M4: Launch** | Security review, load and failure testing, Terraform deployment to `ap-south-1`, notifications (F13) |
+| **M4: Launch** | Security review, load and failure testing, production deployment on Vercel + Cloudflare, notifications (F13) |
 | **Later** | More languages, report explainer (F14), insurer and TPA integrations |
 
-## 17. Risks
+## 18. Risks
 
 | Risk | Mitigation |
 |---|---|
 | A wrong "covered" answer causes financial harm | Exclusion-aware retrieval, citation verification, Unclear as the fallback, persistent disclaimer, no final decisions |
 | Users treat it as medical advice | Medical-advice and emergency guards, adversarial evaluations, careful copy |
 | Health data leak | Per-user isolation, encryption, redaction, retention limits, audit logs, least privilege |
-| Poor parsing of complex PDFs | Docling + OCR, parse-quality checks, "Needs review" states |
+| Poor parsing of complex PDFs | Managed layout-aware parser, Docling container fallback, parse-quality checks, "Needs review" states |
 | LLM cost overruns | Semantic cache, structured-field lookups, per-user budgets, cost dashboards |
 | Regulatory change | Keep regional settings configurable; legal review before launch |
+| Platform limits (bundle size, duration, body size) | Heavy ML through managed APIs, direct-to-storage uploads, Cloudflare Container fallback for parsing |
+| Account takeover | argon2id, breached-password check, rate limits and cooldowns, session revocation, passkeys in P1 |
 
-## 18. Open questions
+## 19. Open questions
 
 1. Free or freemium? If freemium, which limits (number of policies, questions per month)?
 2. Does an insurer or TPA partnership come before or after launch?
 3. Which second language after Hindi?
 4. Self-hosted LLM for residency from day one, or a managed provider with a regional endpoint?
+5. Which managed parsing API performs best on real Indian policy wordings? Benchmark three on the evaluation set before choosing.

@@ -116,7 +116,11 @@ Fonts are self-hosted, subset, `font-display: swap`, with the Latin subset prelo
 
 ```
 /                       Marketing landing (separate bundle)
-/login                  Email OTP or Google
+/login                  Sign in (email + password, or Google)
+/signup                 Create account
+/forgot-password        Request a reset link
+/reset-password         Set a new password (from the emailed link)
+/verify-email           Email verification landing
 /onboarding             Consent → first upload → processing → summary
 /home                   Dashboard
 /policies               Policy library
@@ -147,13 +151,20 @@ Every data surface has **five states**:
 - **Trust section:** "Your data stays in India", "Encrypted", "Delete anytime", "Not medical advice". No fake testimonials or logos.
 - **Performance:** a separate bundle of ≤ 100 KB compressed JS, statically rendered, with an image as the LCP element.
 
-### 5.2 Login
-- One field (email) → 6-digit OTP input with auto-advance, paste support and auto-submit. "Continue with Google" below a divider.
-- The OTP resend timer shows as a countdown. Errors appear inline under the field and never clear what the user typed.
+### 5.2 Sign in, sign up and password reset
+- **Layout:** centered card (max 400 px) on a soft gradient background with the logo above. On desktop, a quiet panel beside it shows one rotating example question and verdict, so the screen sells the product while staying light.
+- **Sign in:** "Continue with Google" first (full-width, the most common choice), then an "or" divider, then email and password fields and a "Sign in" button. "Forgot password?" sits on the right above the password field. "New here? Create an account" is at the bottom.
+- **Sign up:** name, email and password, with a live password-strength meter (four segments that fill and change color, plus text: "Too short", "Weak", "Good", "Strong") and the rule shown under the field ("At least 10 characters"). A known-breached password shows: "This password has appeared in a data breach. Choose another." Consent checkbox, then "Create account".
+- **Password field:** show and hide toggle (eye icon with an accessible label), a Caps Lock warning, `autocomplete="current-password"` or `"new-password"` so password managers work, and paste always allowed.
+- **Errors:** inline under the field and never clear what the user typed. Sign-in failures always say "Email or password is incorrect", never which one. After repeated failures: "Too many attempts. Try again in 5 minutes", with a live countdown.
+- **Submitting:** the button keeps its width and shows a spinner; fields are disabled, not hidden. Success transitions straight into the app with a cross-fade.
+- **Verify email:** after sign-up, a "Check your inbox" screen with the email address, an "Open Gmail" shortcut when the domain is Gmail, and "Resend link" with a 60-second cooldown. The user can look around the app but can't upload until verified; a slim banner says so.
+- **Forgot password:** one email field, then the same message whether or not the account exists: "If an account exists for this email, we've sent a reset link." The reset page has new password + strength meter, and on success says "Password updated. You've been signed out of other devices."
+- **Passkeys (P1):** "Sign in with a passkey" button under Google, and a prompt to add a passkey after the first sign-in.
 
 ### 5.3 Onboarding
 1. **Consent:** short plain-language bullets about what's stored, where, for how long, and who can see it. A checkbox, then Continue. A link opens the full privacy policy.
-2. **Upload:** a large drop zone with "Drop your policy PDF or browse". It accepts several files and explains the document types (wording, schedule, endorsement) with a small "What's this?" popover.
+2. **Upload:** a large drop zone with "Drop your policy PDF or browse". It accepts several files and explains the document types (wording, schedule, endorsement) with a small "What's this?" popover. Files upload straight to storage, so each one shows its own real progress bar and can be cancelled.
 3. **Processing:** a vertical stepper (Uploaded → Reading pages → Finding sections → Extracting key numbers → Ready). Each step checks off with a quick tick. Page thumbnails fill in as they're parsed. If it takes longer than 20 seconds, a note says "Large policy, about a minute left" and offers "We'll email you when it's ready".
 4. **Summary reveal:** the policy summary card animates in field by field (30 ms stagger). Below it are three suggested questions based on the policy.
 
@@ -236,7 +247,8 @@ Every data surface has **five states**:
 |---|---|
 | Button | Primary, secondary, ghost, danger. Sizes sm, md, lg. Loading state keeps its width and swaps the label for a spinner. Press scales to 0.98 |
 | Input / Textarea | Floating hint text, inline validation on blur, character counter near the limit |
-| OTP input | Six cells, paste-aware, auto-submit |
+| Password input | Show and hide toggle, Caps Lock warning, strength meter variant for sign-up, password-manager friendly |
+| Social button | "Continue with Google" with the official mark, loading state, full width |
 | Verdict badge | Icon + label + color, three sizes, animated entrance |
 | Citation marker | Superscript number pill. Shows the quote on hover or focus |
 | Citation card | Document, page, section, two-line quote, "Open" action |
