@@ -1,7 +1,7 @@
 [project]
-name = "production-rag"
+name = "policylens"
 version = "0.1.0"
-description = "Production-grade RAG app with FastAPI, Inngest, Qdrant, LlamaIndex and OpenAI"
+description = "AI health insurance policy explainer with clause-level citations"
 readme = "README.md"
 authors = [
     { name = "zrajesh", email = "hirajesh.official@gmail.com" }

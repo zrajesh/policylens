@@ -99,7 +99,7 @@ async def rag_query_pdf_ai(ctx: inngest.Context):
     answer = res["choices"][0]["message"]["content"].strip()
     return {"answer": answer, "sources": found.sources, "num_contexts": len(found.contexts)}
 
-app = FastAPI(title="production-rag")
+app = FastAPI(title="PolicyLens")
 app.include_router(build_router(inngest_client))
 
 inngest.fast_api.serve(app, inngest_client, [rag_ingest_pdf, rag_query_pdf_ai])
