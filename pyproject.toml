@@ -1,7 +1,7 @@
 [project]
 name = "production-rag"
 version = "0.1.0"
-description = "Production-grade RAG app with FastAPI, Inngest, Qdrant and Streamlit"
+description = "Production-grade RAG app with FastAPI, Inngest, Qdrant, LlamaIndex and OpenAI"
 readme = "README.md"
 authors = [
     { name = "zrajesh", email = "hirajesh.official@gmail.com" }
