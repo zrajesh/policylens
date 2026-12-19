@@ -1,0 +1,9 @@
+.venv
+.git
+.env
+.env.*
+frontend
+uploads
+qdrant_storage
+__pycache__
+*.pyc
