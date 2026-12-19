@@ -25,7 +25,7 @@ PolicyLens reads your policy for you:
 |---|---|---|
 | PDF ingestion | Upload policy PDFs; parsed, chunked, embedded and indexed through durable workflows | ✅ Working |
 | Q&A over your documents | Retrieval-augmented answers with sources | ✅ Working |
-| Accounts and privacy | Email OTP / Google sign-in, per-user isolation, consent, retention, export and delete | 🛠 Planned (M1) |
+| Accounts and privacy | Email + password and Google sign-in, per-user isolation, consent, retention, export and delete | 🛠 Planned (M1) |
 | Policy summary card | Key numbers (sum insured, co-pay, room rent, waiting periods) extracted automatically with sources | 🛠 Planned (M1) |
 | Cited, streamed answers | Verdict + conditions + clause-level citations, streamed token by token | 🛠 Planned (M1) |
 | Document viewer | Click a citation to open the page with the clause highlighted | 🛠 Planned (M1) |
@@ -76,31 +76,46 @@ The answer is checked against its citations before it's shown. The most common f
 
 ```mermaid
 flowchart LR
-    U[React SPA] -->|HTTPS| API[FastAPI]
+    U[React SPA] -->|HTTPS| API[FastAPI<br/>on Vercel Functions]
     API -->|SSE| U
-    API --> PG[(PostgreSQL)]
-    API --> RD[(Redis)]
-    API --> QD[(Qdrant)]
+    U -->|signed upload| R2[(Cloudflare R2)]
+    API --> PG[(Neon Postgres)]
+    API --> RD[(Upstash Redis)]
+    API --> QD[(Qdrant Cloud)]
     API --> LLM[LLM provider]
-    API -->|events| ING[Inngest]
-    ING --> WK[Workers<br/>parse · OCR · extract · embed]
-    WK --> S3[(S3 + KMS)]
-    WK --> QD
-    WK --> PG
+    API -->|events| ING[Inngest Cloud]
+    ING -->|runs steps| API
+    API --> P[Parsing, OCR<br/>and rerank APIs]
 ```
 
 - **Ingestion and heavy jobs** run on Inngest: durable, retryable and observable.
 - **Interactive Q&A** runs in the API and streams over Server-Sent Events.
 - **Tenant isolation** is enforced server-side: every vector search is filtered by the authenticated user's ID.
-- **The LLM sits behind an adapter**, so the provider can be swapped for a self-hosted model where data residency requires it.
+- **Every external service sits behind an adapter** (LLM, parser, reranker, storage), so providers can be swapped.
+
+## Deployment (planned)
+
+PolicyLens is designed to run on **Vercel**, with **Cloudflare** for storage and edge security:
+
+| Part | Platform |
+|---|---|
+| Frontend (React SPA) | Vercel |
+| API + Inngest functions (FastAPI) | Vercel Python Functions (Fluid compute) |
+| File storage | Cloudflare R2 (direct uploads with signed URLs) |
+| Postgres · Redis · vectors | Neon · Upstash · Qdrant Cloud |
+| Workflows | Inngest Cloud |
+| DNS, WAF | Cloudflare |
+| Heavy parsing fallback | Cloudflare Containers (Docling + Tesseract), only if managed parsing APIs fall short |
+
+Parsing, OCR and reranking use managed APIs so the functions stay within Vercel's size and runtime limits. Full reasoning is in the [PRD deployment section](docs/PRD.md#9-deployment).
 
 ## Tech stack
 
-**Backend:** Python 3.13 · FastAPI · Inngest · Qdrant · LlamaIndex · OpenAI · PostgreSQL *(planned)* · Redis *(planned)* · Docling *(planned)* · Presidio *(planned)* · Langfuse *(planned)*
+**Backend:** Python 3.13 · FastAPI · Inngest · Qdrant · LlamaIndex · OpenAI · PostgreSQL on Neon *(planned)* · Upstash Redis *(planned)* · managed parsing and rerank APIs *(planned)* · Presidio *(planned)* · Langfuse *(planned)* · argon2id + Google OAuth *(planned)*
 
 **Frontend:** React · Vite · TanStack Query & Router *(planned)* · Tailwind CSS *(planned)* · Radix UI *(planned)* · Motion *(planned)* · pdf.js *(planned)*
 
-**Infrastructure:** Docker · Docker Compose · GitHub Actions *(planned)* · Terraform + AWS *(planned)*
+**Infrastructure:** Docker Compose for local development · Vercel *(planned)* · Cloudflare R2, DNS and WAF *(planned)* · GitHub Actions *(planned)*
 
 The full stack rationale is in the [product requirements](docs/PRD.md#8-technical-stack).
 
@@ -167,7 +182,7 @@ cd frontend && npm install && npm run dev   # UI on :5173, proxies /api to :8000
 | **M1: MVP** | Auth, policy library, summary card, streamed cited answers, document viewer, guardrails, privacy center, evaluation set v1 |
 | **M2: Quality** | Hybrid search + reranking, contextual retrieval, exclusion-aware retrieval, tracing, feedback loop |
 | **M3: Claims** | Claim readiness, bill check, policy comparison, Hindi, ops console |
-| **M4: Launch** | Security review, load testing, AWS deployment, notifications |
+| **M4: Launch** | Security review, load testing, deployment on Vercel + Cloudflare, notifications |
 
 ## Quality and evaluation
 
@@ -186,10 +201,11 @@ Changes to prompts, models, chunking or retrieval are gated by an evaluation sui
 
 - Every user's documents and vectors are isolated, with authorization checked on every request.
 - Encryption in transit and at rest. Personal and health information is redacted from logs and traces.
-- Data is stored in-region, and users control retention, export and deletion.
+- Passwords hashed with argon2id, breached-password checks, rate-limited sign-in, and sessions in httpOnly cookies.
+- Data is stored in the region closest to users where providers allow it, and users control retention, export and deletion.
 - Development uses only public policy wordings and synthetic data.
 
 ## Documentation
 
-- [Product requirements (PRD)](docs/PRD.md): problem, users, features, RAG pipeline, API, data model, NFRs, evaluation, roadmap
+- [Product requirements (PRD)](docs/PRD.md): problem, users, features, RAG pipeline, deployment, API, data model, NFRs, evaluation, roadmap
 - [UI design document](docs/UI_DESIGN.md): design principles, tokens, screens, motion, performance budgets, accessibility
