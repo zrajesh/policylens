@@ -1,19 +1,19 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { runQuery } from '@/lib/runs'
+import { isDone, runQuery, type RunRequest } from '@/lib/runs'
 import { askQuestion, type AnswerOutput, type AskInput } from './api'
 
 export type Answer = { answer: string; sources: string[]; numContexts: number }
 
 const NO_SOURCES: string[] = []
 
-function toAnswer(output: AnswerOutput): Answer {
-  const { answer = '', sources = NO_SOURCES, num_contexts: numContexts = 0 } = output
+function toAnswer(output: unknown): Answer {
+  const { answer = '', sources = NO_SOURCES, num_contexts: numContexts = 0 } = (output ?? {}) as AnswerOutput
   return { answer, sources, numContexts }
 }
 
 export default function useAsk() {
-  const [eventId, setEventId] = useState<string | null>(null)
+  const [run, setRun] = useState<RunRequest | null>(null)
   const [lastAnswer, setLastAnswer] = useState<Answer | null>(null)
   const [lastInput, setLastInput] = useState<AskInput | null>(null)
   const {
@@ -21,25 +21,27 @@ export default function useAsk() {
     isPending: sending,
     error: sendError,
     reset,
-  } = useMutation({ mutationFn: askQuestion, onSuccess: ({ event_id: id }) => setEventId(id) })
-  const { data: run, error: runError } = useQuery(runQuery(eventId))
-  const { output = null } = run ?? {}
+  } = useMutation({
+    mutationFn: askQuestion,
+    onSuccess: ({ event_id: eventId }) => setRun({ eventId, startedAt: Date.now() }),
+  })
+  const { data: status, error: runError } = useQuery(runQuery(run))
 
-  const fresh = output === null ? null : toAnswer(output as AnswerOutput)
-  if (fresh && fresh !== lastAnswer && eventId !== null) {
+  if (run !== null && status && isDone(status)) {
     // Keep the latest completed answer so it stays on screen while the next one loads.
-    setLastAnswer(fresh)
-    setEventId(null)
+    const { output = null } = status
+    setLastAnswer(toAnswer(output))
+    setRun(null)
   }
 
-  const waiting = eventId !== null && output === null && !runError
+  const waiting = run !== null && !runError
   const error = sendError ?? runError ?? null
 
   function ask(input: AskInput) {
     if (sending || waiting) return
     reset()
     setLastInput(input)
-    setEventId(null)
+    setRun(null)
     mutate(input)
   }
 

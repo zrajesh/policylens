@@ -64,4 +64,17 @@ describe('UploadPanel', () => {
     await uploadFile()
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t reach PolicyLens/)
   })
+
+  it('settles on an error when the run status fails, and stays enabled for another try', async () => {
+    server.use(http.get('/api/v1/runs/:id', () => errorEnvelope(500, 'internal_error', 'Something went wrong on our side.')))
+    await uploadFile()
+    expect(await screen.findByRole('alert', {}, { timeout: 4000 })).toHaveTextContent('Something went wrong on our side.')
+    expect(screen.getByRole('button', { name: 'Read policy' })).toBeEnabled()
+  }, 10_000)
+
+  it('treats a completed run with no output as zero sections', async () => {
+    server.use(http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: null })))
+    await uploadFile()
+    expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 0 sections')
+  })
 })

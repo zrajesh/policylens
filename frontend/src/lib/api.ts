@@ -19,10 +19,11 @@ type ErrorEnvelope = { error?: { code?: string; message?: string; request_id?: s
 const NETWORK_MESSAGE = "We couldn't reach PolicyLens. Check your connection and try again."
 
 async function readError(res: Response): Promise<ApiError> {
+  const { status, headers } = res
   const body = (await res.json().catch(() => ({}))) as ErrorEnvelope
   const { error = {} } = body
-  const { code = 'error', message = `Request failed (${res.status})`, request_id: requestId = null } = error
-  return new ApiError(message, res.status, code, requestId ?? res.headers.get('X-Request-ID'))
+  const { code = 'error', message = `Request failed (${status})`, request_id: requestId = null } = error
+  return new ApiError(message, status, code, requestId ?? headers.get('X-Request-ID'))
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {

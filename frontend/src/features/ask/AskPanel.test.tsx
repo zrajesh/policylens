@@ -1,11 +1,16 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EVENT_ID, errorEnvelope, sampleAnswer } from '@/mocks/handlers'
 import { server } from '@/mocks/server'
 import { renderWithQuery } from '@/test/render'
+import { POLL_TIMEOUT_MS } from '@/lib/runs'
 import AskPanel from './AskPanel'
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 async function askSomething(question = 'Is cataract covered?') {
   const user = userEvent.setup()
@@ -136,5 +141,55 @@ describe('AskPanel', () => {
     await user.keyboard('{Enter}')
     expect(await screen.findByText(sampleAnswer.answer)).toBeInTheDocument()
     expect(sent).toBe(1)
+  })
+
+  it('settles on a stable error when the run status keeps failing, and Retry recovers', async () => {
+    let statusCalls = 0
+    let failStatus = true
+    server.use(
+      http.get('/api/v1/runs/:id', () => {
+        statusCalls += 1
+        return failStatus
+          ? errorEnvelope(500, 'internal_error', 'Something went wrong on our side.')
+          : HttpResponse.json({ status: 'Completed', output: sampleAnswer })
+      }),
+    )
+    const user = await askSomething()
+    expect(await screen.findByRole('alert', {}, { timeout: 4000 })).toHaveTextContent('Something went wrong on our side.')
+    const callsAtError = statusCalls
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    expect(statusCalls).toBe(callsAtError)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled()
+
+    failStatus = false
+    server.use(http.post('/api/v1/query', () => HttpResponse.json({ event_id: '01JTESTEVENT0003' })))
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(sampleAnswer.answer)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  }, 10_000)
+
+  it('settles on an error when the status endpoint is unreachable (offline)', async () => {
+    server.use(http.get('/api/v1/runs/:id', () => HttpResponse.error()))
+    await askSomething()
+    expect(await screen.findByRole('alert', {}, { timeout: 4000 })).toHaveTextContent(/couldn.t reach PolicyLens/)
+  }, 10_000)
+
+  it('stops waiting with a timeout error when the run never finishes', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.use(http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Running' })))
+    await askSomething()
+    expect(await screen.findByText('Searching your policy…')).toBeInTheDocument()
+    vi.setSystemTime(Date.now() + POLL_TIMEOUT_MS + 1000)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await screen.findByRole('alert')).toHaveTextContent('taking longer than expected')
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled()
+  })
+
+  it('treats a completed run with no output as an empty answer', async () => {
+    server.use(http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: null })))
+    await askSomething()
+    expect(await screen.findByText(/couldn.t find an answer/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled()
   })
 })

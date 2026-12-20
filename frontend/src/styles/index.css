@@ -136,9 +136,11 @@
     line-height: 26px;
     -webkit-font-smoothing: antialiased;
   }
+  /* The 3 px ring is the design token; the 2 px solid inner ring keeps 3:1 contrast on any surface. */
   :focus-visible {
     outline: 3px solid var(--focus-ring);
     outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--primary);
   }
   .tabular {
     font-variant-numeric: tabular-nums;

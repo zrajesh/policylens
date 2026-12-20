@@ -24,7 +24,7 @@ export default function ThemeSwitch() {
         <RadioGroup.Item
           key={option}
           value={option}
-          className="min-h-11 min-w-11 rounded-sm px-3 text-small font-medium text-muted transition-colors duration-(--motion-instant) ease-standard hover:text-text data-[state=checked]:bg-primary-soft data-[state=checked]:text-text"
+          className="min-h-11 min-w-11 rounded-sm px-3 text-small font-medium text-muted transition-[color,background-color] duration-(--motion-instant) ease-standard hover:text-text data-[state=checked]:bg-primary-soft data-[state=checked]:text-text"
         >
           {LABELS[option]}
         </RadioGroup.Item>

@@ -23,7 +23,7 @@ export default function AskPanel() {
   }
 
   return (
-    <section aria-labelledby="ask-heading" className="rounded-md border border-border bg-surface p-5 shadow-elev-1">
+    <section aria-labelledby="ask-heading" className="rounded-lg border border-border bg-surface p-5 shadow-elev-1">
       <h2 id="ask-heading" className="text-h3 font-semibold">
         2. Ask a question
       </h2>

@@ -18,7 +18,7 @@ export default function UploadPanel() {
   }
 
   return (
-    <section aria-labelledby="upload-heading" className="rounded-md border border-border bg-surface p-5 shadow-elev-1">
+    <section aria-labelledby="upload-heading" className="rounded-lg border border-border bg-surface p-5 shadow-elev-1">
       <h2 id="upload-heading" className="text-h3 font-semibold">
         1. Add your policy PDF
       </h2>
