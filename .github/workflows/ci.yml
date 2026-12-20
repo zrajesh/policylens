@@ -37,7 +37,14 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run lint
-      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build and bundle budget
+        run: npm run build
+      - name: Playwright with axe
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
 
   secrets:
     runs-on: ubuntu-latest

@@ -18,6 +18,8 @@ jobs:
       - run: uv sync
       - name: Tests
         run: |
+          uv run ruff check .
+          uv run mypy .
           if [ -d tests ]; then uv run pytest -q; else echo "no backend tests yet"; fi
       - name: Smoke
         run: INNGEST_DEV=1 uv run python -c "import main"
@@ -35,7 +37,14 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run lint
-      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build and bundle budget
+        run: npm run build
+      - name: Playwright with axe
+        run: |
+          npx playwright install --with-deps chromium
+          npm run e2e
 
   secrets:
     runs-on: ubuntu-latest
