@@ -38,10 +38,10 @@
       ],
       "passes": false,
       "evidence": "",
-      "attempts": 0,
+      "attempts": 1,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "Run 2026-12-20: all three acceptance criteria held in every evaluation; 3 evaluations FAILed on per-user isolation in the schema: (1) child rows could reference another user's policy (fixed with composite FKs), (2) UPDATEs could move messages/conversations across users (fixed with immutable-owner triggers), (3) policy_fields.policy_id and sessions/auth_tokens/oauth_accounts/consents user_id were still mutable, and feedback/policy_fields lacked updated_at (fixed in f4f0e4a with tests, CI green). Needs a fresh evaluation at f4f0e4a or later. Known minor: without Docker, object storage is moto, not MinIO (ADR 0003); Compose path untested here (no Docker)."
     },
     {
       "id": "0.3",
@@ -77,12 +77,12 @@
         "Playwright runs at desktop and mobile widths with zero axe violations on the shell",
         "Initial app route JS is at most 170 KB compressed"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Independent evaluator PASS on f4f0e4a (2026-12-20): build, lint, typecheck and 42 unit tests pass; Playwright 19 passed at desktop and Pixel 7 with 0 axe violations in both themes; all colour and motion tokens match UI_DESIGN.md 3; initial route JS 112.5 KiB gzip of 170 KB; CI run 50685973771 green.",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "Evaluator minors to pick up in later UI features: no client timeout/cancel on Ask and Upload POSTs; raw parser text and no request-id Details in error copy; ingested:0 shown as success instead of the 'couldn't read this file' empty state; Upload Retry silent after the file is cleared; theme not synced across tabs; ThemeSwitch animates colours and --motion-emphasis spring not encoded; useAsk copies server data into local state and sets state during render."
     },
     {
       "id": "0.5",

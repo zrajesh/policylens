@@ -1,8 +1,8 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-20T21:11Z
-Last run:
+Lock:
+Last run: 2026-12-20T22:20Z
 No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
@@ -28,7 +28,7 @@ Details and acceptance criteria are in `features.json`.
 
 | Phase | Scope | State |
 |---|---|---|
-| 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | not started |
+| 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | in progress (0.1, 0.4 pass) |
 | 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | not started |
 | 2 | Quality: hybrid + rerank, exclusion-aware retrieval, semantic cache, tracing and redaction, feedback | not started |
 | 3 | Claims: claim readiness, bill check, compare, Hindi, ops console | not started |
@@ -36,14 +36,11 @@ Details and acceptance criteria are in `features.json`.
 
 Out of scope for this build: F14 medical report explainer (needs a separate safety review), passkeys.
 
-## In progress
-
-- 0.2 Local services and database (run of 2026-12-20 21:10Z)
-
 ## Run log
 
 | Date (UTC) | Features | Result |
 |---|---|---|
+| 2026-12-20 21:10 | 0.2, 0.4 | 0.4 PASS (evaluator). 0.2 FAIL ×3 on schema per-user isolation (attempts 1); all findings fixed in f4f0e4a, CI green, needs re-evaluation |
 
 ## Blockers
 
