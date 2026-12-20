@@ -1,8 +1,20 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "oxc"],
+  "plugins": ["typescript", "react", "jsx-a11y", "import", "unicorn", "vitest"],
+  "categories": { "correctness": "error", "suspicious": "error", "perf": "error" },
   "rules": {
+    "react/react-in-jsx-scope": "off",
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["error", { "allowConstantExport": true }]
-  }
+    "react/exhaustive-deps": "error",
+    "react/jsx-key": "error",
+    "no-console": "error",
+    "no-unused-vars": "error",
+    "eqeqeq": "error",
+    "typescript/no-explicit-any": "error",
+    "import/no-cycle": "error",
+    "import/no-unassigned-import": "off",
+    "unicorn/no-null": "off",
+    "jsx-a11y/no-autofocus": "error"
+  },
+  "ignorePatterns": ["dist", "node_modules", "test-results", "playwright-report"]
 }
