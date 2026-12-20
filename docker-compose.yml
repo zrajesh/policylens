@@ -1,23 +1,66 @@
+# Local services for development. `./scripts/services.sh` (run by ./init.sh) starts the first five;
+# without Docker it starts the same services from local installs instead.
+# Local only: Postgres uses trust auth and MinIO its built-in default credentials, bound to localhost.
 services:
-  qdrant:
-    image: qdrant/qdrant
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
-      - "6333:6333"
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ./scripts/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d policylens"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.1
+    ports:
+      - "127.0.0.1:6333:6333"
     volumes:
       - ./qdrant_storage:/qdrant/storage
 
-  inngest:
-    image: inngest/inngest
-    command: inngest dev -u http://backend:8000/api/inngest --no-discovery
+  minio:
+    # Upstream stopped publishing MinIO images; Chainguard rebuilds it from source (docs/decisions/0003).
+    image: chainguard/minio@sha256:d55f7d1f66811a6c43e045dcbda56809e1d7517af3e873db801970799a4a30b1
+    command: server /data --console-address :9001
     ports:
-      - "8288:8288"
-    depends_on:
-      - backend
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+
+  inngest:
+    image: inngest/inngest:v1.58.0
+    command: inngest dev -u http://host.docker.internal:8000/api/inngest --no-discovery
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8288:8288"
 
   backend:
     build: .
+    profiles: ["app"]
     env_file: .env
     environment:
+      DATABASE_URL: postgresql+asyncpg://policylens@postgres:5432/policylens
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://minio:9000
       QDRANT_URL: http://qdrant:6333
       INNGEST_DEV: "1"
       INNGEST_BASE_URL: http://inngest:8288
@@ -27,12 +70,16 @@ services:
       - "8000:8000"
     volumes:
       - ./uploads:/app/uploads
-    depends_on:
-      - qdrant
+    depends_on: [postgres, redis, qdrant, minio, inngest]
 
   frontend:
     build: ./frontend
+    profiles: ["app"]
     ports:
       - "8080:80"
     depends_on:
       - backend
+
+volumes:
+  postgres_data:
+  minio_data:

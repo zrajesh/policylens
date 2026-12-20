@@ -129,55 +129,57 @@ The full stack rationale is in the [product requirements](docs/PRD.md#8-technica
 │   ├── services/         # Business logic: ingest, query, RAG, health
 │   ├── domain/           # Models, errors and the interfaces services depend on
 │   ├── repositories/     # Storage: uploads on disk, vectors in Qdrant
+│   ├── db/               # Postgres tables (SQLAlchemy 2, async) and the engine
 │   ├── adapters/         # External services: Inngest queue, PDF chunking, embeddings, probes
 │   ├── core/             # Settings, JSON logging, request ids, error envelope
 │   └── workflows.py      # Inngest durable functions (thin glue over RagService)
-├── tests/                # pytest suite (synthetic data only)
+├── migrations/           # Alembic migrations
+├── scripts/              # services.sh (local services), smoke test, git hooks
+├── tests/                # pytest suite (synthetic data only); tests/integration uses real Postgres
 ├── frontend/             # React + TypeScript app (Vite), served by nginx in Docker
 ├── docs/
 │   ├── PRD.md            # Product requirements
 │   └── UI_DESIGN.md      # Design system, screens, motion, accessibility
 ├── Dockerfile            # Backend image
-├── docker-compose.yml    # Qdrant, Inngest dev server, backend, frontend
+├── docker-compose.yml    # Postgres, Redis, Qdrant, MinIO, Inngest dev server (+ app profile)
 └── .env.example          # Environment variable template
 ```
 
 ## Getting started
 
 ### Prerequisites
-- Docker with Compose
-- An OpenAI API key with available credit
+- Python 3.13+, [uv](https://docs.astral.sh/uv/) and Node.js 22
+- Docker with Compose, or without Docker: Postgres 16 and Redis installed locally
+  (`apt-get install postgresql-16 redis-server`); Qdrant and the Inngest dev server are fetched
+  automatically.
 
-### Run with Docker
+### Start everything
 
 ```bash
 git clone https://github.com/zrajesh/policylens.git
 cd policylens
-cp .env.example .env          # add your OPENAI_API_KEY
-docker compose up -d --build
+cp .env.example .env
+./init.sh            # installs dependencies, starts services, migrates, runs the smoke test
+```
+
+`./init.sh` runs `scripts/services.sh`, which starts Postgres 16, Redis, Qdrant, S3-compatible object
+storage and the Inngest dev server (Docker Compose when available, local installs otherwise), then
+`alembic upgrade head`.
+
+```bash
+uv run uvicorn main:app --reload            # API on :8000
+cd frontend && npm run dev                  # UI on :5173, proxies /api to :8000
+uv run pytest                               # unit + integration tests (needs the services above)
 ```
 
 | Service | URL |
 |---|---|
-| App | http://localhost:8080 |
 | API docs | http://localhost:8000/docs |
 | Inngest dashboard | http://localhost:8288 |
 | Qdrant dashboard | http://localhost:6333/dashboard |
+| Object storage (S3 API) | http://localhost:9000 |
 
-### Run without Docker
-
-Requires Python 3.13+, [uv](https://docs.astral.sh/uv/) and Node.js.
-
-```bash
-uv sync
-cp .env.example .env                        # add your OPENAI_API_KEY
-docker run -d -p 6333:6333 qdrant/qdrant    # Qdrant
-
-uv run uvicorn main:app --reload            # API on :8000
-npx inngest-cli@latest dev -u http://127.0.0.1:8000/api/inngest --no-discovery
-
-cd frontend && npm install && npm run dev   # UI on :5173, proxies /api to :8000
-```
+To run the app itself in containers too: `docker compose --profile app up -d --build`.
 
 ## Roadmap
 

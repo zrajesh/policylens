@@ -48,3 +48,6 @@ frontend/test-results/
 frontend/playwright-report/
 frontend/e2e/__screenshots__/actual/
 frontend/*.tsbuildinfo
+
+# Local services (scripts/services.sh)
+/.local/
