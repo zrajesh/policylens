@@ -97,9 +97,10 @@ else
         | tar xz -C "$LOCAL/bin" qdrant
     fi
     mkdir -p "$LOCAL/qdrant"
-    QDRANT__STORAGE__STORAGE_PATH="$LOCAL/qdrant/storage" QDRANT__STORAGE__SNAPSHOTS_PATH="$LOCAL/qdrant/snapshots" \
-      QDRANT__SERVICE__HOST=127.0.0.1 QDRANT__TELEMETRY_DISABLED=true \
-      setsid "$LOCAL/bin/qdrant" >"$LOCAL/log/qdrant.log" 2>&1 </dev/null &
+    # Run from .local/qdrant: Qdrant writes marker files into its working directory.
+    (cd "$LOCAL/qdrant" && QDRANT__STORAGE__STORAGE_PATH="$LOCAL/qdrant/storage" \
+      QDRANT__STORAGE__SNAPSHOTS_PATH="$LOCAL/qdrant/snapshots" QDRANT__SERVICE__HOST=127.0.0.1 \
+      QDRANT__TELEMETRY_DISABLED=true exec setsid "$LOCAL/bin/qdrant" >"$LOCAL/log/qdrant.log" 2>&1 </dev/null) &
     started qdrant $!
   fi
   wait_for qdrant 6333 30
