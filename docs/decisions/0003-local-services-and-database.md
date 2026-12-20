@@ -20,11 +20,22 @@ Status: accepted (feature 0.2)
   User-owned rows cascade from `users`, so account deletion (F7) removes them in one statement;
   `audit_log.actor_id` is `SET NULL` so the audit trail outlives the account. Email uniqueness is
   case-insensitive and ignores soft-deleted accounts.
+- **Ownership is enforced by the database.** `documents`, `bill_checks` and `conversations` keep their
+  own `user_id` (PRD section 11) on purpose: it lets every query filter by owner without a join. So
+  that the copy can never disagree with the parent, they reference their policy through composite
+  foreign keys on `(policy_id, user_id)`; a bill check references its document through
+  `(document_id, policy_id, user_id)`, and a summary field's source document must belong to the
+  same policy. `messages` carry no `user_id`, so a trigger (`feedback_owner_check`) rejects feedback
+  from anyone but the conversation's owner. Deleting a policy unlinks conversations
+  (`SET NULL (policy_id)`), and deleting a document unlinks the summary fields that cite it.
+- **Consents:** at most one live (not revoked) grant per user, kind and version; kind and version
+  must not be empty.
 - **CHECK constraints only where the PRD fixes the values:** document kinds and statuses, token
   purposes, message roles, locales (`en`, `hi`), feedback rating (-1 or 1), confidence in [0, 1].
   `policies.status` and `bill_checks.status` are plain text until their features define the states.
-- **Additions not named in PRD section 11:** `updated_at` on mutable tables, `created_at` where the
-  PRD omitted it, and integer identity keys for the append-only `login_attempts` and `audit_log`.
+- **Additions not named in PRD section 11:** `updated_at` on every mutable table (including
+  `sessions`, `auth_tokens` and `consents`), `created_at` where the PRD omitted it, and
+  `bigint GENERATED ALWAYS AS IDENTITY` keys for the append-only `login_attempts` and `audit_log`.
 - **Health probe.** The database probe opens a fresh unpooled connection per check with a 1 s
   timeout, so it reports whether a new connection works now and never a stale pooled one.
 - **Integration tests fail, not skip, without Postgres**, so a missing database can never turn into

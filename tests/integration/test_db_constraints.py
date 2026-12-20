@@ -5,12 +5,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from policylens.db.tables import (
     AuditLog,
     AuthToken,
+    BillCheck,
+    Consent,
     Conversation,
     Document,
     Feedback,
@@ -211,3 +213,83 @@ async def test_updated_at_moves_on_update(session: AsyncSession) -> None:
     await session.execute(update(User).where(User.id == user.id).values(name="Asha"))
     after = await session.scalar(select(User.updated_at).where(User.id == user.id))
     assert after is not None and after >= before
+
+
+async def test_rows_cannot_point_at_another_users_data(session: AsyncSession) -> None:
+    """Per-user isolation holds in the database itself, not only in the services."""
+    alice = await _user(session, "alice@example.test")
+    bob = await _user(session, "bob@example.test")
+    alices_policy = await _policy(session, alice)
+    alices_doc = await _document(session, alices_policy)
+    bobs_policy = await _policy(session, bob)
+
+    await _violates(
+        session, Document(policy_id=alices_policy.id, user_id=bob.id, kind="wording", storage_key="x1", sha256=SHA)
+    )
+    await _violates(session, Conversation(user_id=bob.id, policy_id=alices_policy.id))
+    await _violates(session, BillCheck(user_id=bob.id, policy_id=alices_policy.id, document_id=alices_doc.id))
+    # Bob's own policy, but Alice's bill document.
+    await _violates(session, BillCheck(user_id=bob.id, policy_id=bobs_policy.id, document_id=alices_doc.id))
+    # A summary field citing a document from another policy.
+    await _violates(
+        session, PolicyField(policy_id=bobs_policy.id, version=1, key="copay", source_document_id=alices_doc.id)
+    )
+
+    convo = Conversation(user_id=alice.id, policy_id=alices_policy.id)
+    session.add(convo)
+    await session.flush()
+    msg = Message(conversation_id=convo.id, role="assistant", content="Covered.")
+    session.add(msg)
+    await session.flush()
+    await _violates(session, Feedback(message_id=msg.id, user_id=bob.id, rating=1))
+
+    # The same rows are accepted for their owner.
+    session.add_all(
+        [
+            BillCheck(user_id=alice.id, policy_id=alices_policy.id, document_id=alices_doc.id),
+            PolicyField(policy_id=alices_policy.id, version=1, key="copay", source_document_id=alices_doc.id),
+            Feedback(message_id=msg.id, user_id=alice.id, rating=1),
+        ]
+    )
+    await session.flush()
+
+
+async def test_deleting_a_source_document_keeps_the_field(session: AsyncSession) -> None:
+    user = await _user(session)
+    policy = await _policy(session, user)
+    doc = await _document(session, policy)
+    field = PolicyField(policy_id=policy.id, version=1, key="copay", source_document_id=doc.id)
+    session.add(field)
+    await session.flush()
+    await session.execute(delete(Document).where(Document.id == doc.id))
+    session.expunge_all()
+    kept = await session.get(PolicyField, field.id)
+    assert kept is not None
+    assert (kept.source_document_id, kept.policy_id) == (None, policy.id)
+
+
+async def test_session_and_consent_rules(session: AsyncSession) -> None:
+    user = await _user(session)
+    await _violates(
+        session, Session(user_id=user.id, refresh_hash="r", expires_at=datetime.now(UTC) - timedelta(minutes=1))
+    )
+    await _violates(session, Consent(user_id=user.id, kind="", version="1"))
+    await _violates(session, Consent(user_id=user.id, kind="terms", version=""))
+    session.add(Consent(user_id=user.id, kind="terms", version="1"))
+    await session.flush()
+    await _violates(session, Consent(user_id=user.id, kind="terms", version="1"))
+    # After revoking, the same consent can be granted again.
+    await session.execute(update(Consent).where(Consent.user_id == user.id).values(revoked_at=func.now()))
+    session.add(Consent(user_id=user.id, kind="terms", version="1"))
+    await session.flush()
+
+
+async def test_append_only_tables_generate_their_ids(session: AsyncSession) -> None:
+    with pytest.raises(DBAPIError, match="non-DEFAULT value"):  # GENERATED ALWAYS AS IDENTITY
+        async with session.begin_nested():
+            session.add(AuditLog(id=1, action="x", resource_type="user"))
+            await session.flush()
+    entry = AuditLog(action="x", resource_type="user")
+    session.add(entry)
+    await session.flush()
+    assert entry.id > 0

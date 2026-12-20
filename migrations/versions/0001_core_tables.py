@@ -2,7 +2,7 @@
 
 Revision ID: 0001
 Revises:
-Create Date: 2026-12-20 21:16:13.115222
+Create Date: 2026-12-20 21:43:12.296822
 """
 
 from collections.abc import Sequence
@@ -15,6 +15,26 @@ revision: str = "0001"
 down_revision: str | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+
+FEEDBACK_OWNER_CHECK = """
+create function feedback_owner_check() returns trigger language plpgsql as $$
+begin
+  if not exists (
+    select 1 from messages m join conversations c on c.id = m.conversation_id
+    where m.id = new.message_id and c.user_id = new.user_id
+  ) then
+    raise exception 'feedback user must own the conversation of message %', new.message_id
+      using errcode = 'foreign_key_violation';
+  end if;
+  return new;
+end $$
+"""
+
+FEEDBACK_OWNER_TRIGGER = """
+create trigger feedback_owner_check before insert or update of message_id, user_id on feedback
+  for each row execute function feedback_owner_check();
+"""
 
 
 def upgrade() -> None:
@@ -32,7 +52,7 @@ def upgrade() -> None:
     op.create_index("ix_eval_runs_created_at", "eval_runs", ["created_at"], unique=False)
     op.create_table(
         "login_attempts",
-        sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
+        sa.Column("id", sa.BigInteger(), sa.Identity(always=True), nullable=False),
         sa.Column("email_hash", sa.Text(), nullable=False),
         sa.Column("ip_hash", sa.Text(), nullable=False),
         sa.Column("succeeded", sa.Boolean(), nullable=False),
@@ -65,7 +85,7 @@ def upgrade() -> None:
     )
     op.create_table(
         "audit_log",
-        sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
+        sa.Column("id", sa.BigInteger(), sa.Identity(always=True), nullable=False),
         sa.Column("actor_id", sa.UUID(), nullable=True),
         sa.Column("action", sa.String(length=64), nullable=False),
         sa.Column("resource_type", sa.String(length=64), nullable=False),
@@ -90,6 +110,7 @@ def upgrade() -> None:
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("used_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.CheckConstraint("purpose in ('verify_email', 'reset_password')", name=op.f("ck_auth_tokens_purpose")),
         sa.CheckConstraint("expires_at > created_at", name=op.f("ck_auth_tokens_expires_after_created")),
         sa.ForeignKeyConstraint(
@@ -107,10 +128,23 @@ def upgrade() -> None:
         sa.Column("version", sa.String(length=32), nullable=False),
         sa.Column("granted_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.CheckConstraint("length(kind) > 0", name=op.f("ck_consents_kind_not_empty")),
+        sa.CheckConstraint("length(version) > 0", name=op.f("ck_consents_version_not_empty")),
+        sa.CheckConstraint(
+            "revoked_at is null or revoked_at >= granted_at", name=op.f("ck_consents_revoked_after_granted")
+        ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], name=op.f("fk_consents_user_id_users"), ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_consents")),
     )
     op.create_index(op.f("ix_consents_user_id"), "consents", ["user_id"], unique=False)
+    op.create_index(
+        "uq_consents_live",
+        "consents",
+        ["user_id", "kind", "version"],
+        unique=True,
+        postgresql_where=sa.text("revoked_at is null"),
+    )
     op.create_table(
         "oauth_accounts",
         sa.Column("id", sa.UUID(), server_default=sa.text("gen_random_uuid()"), nullable=False),
@@ -144,6 +178,7 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], name=op.f("fk_policies_user_id_users"), ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_policies")),
+        sa.UniqueConstraint("id", "user_id", name=op.f("uq_policies_id_user_id")),
     )
     op.create_index("ix_policies_user_id_created_at", "policies", ["user_id", "created_at"], unique=False)
     op.create_table(
@@ -155,6 +190,8 @@ def upgrade() -> None:
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("user_agent", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.CheckConstraint("expires_at > created_at", name=op.f("ck_sessions_expires_after_created")),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], name=op.f("fk_sessions_user_id_users"), ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_sessions")),
         sa.UniqueConstraint("refresh_hash", name=op.f("uq_sessions_refresh_hash")),
@@ -169,14 +206,17 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
-            ["policy_id"], ["policies.id"], name=op.f("fk_conversations_policy_id_policies"), ondelete="SET NULL"
+            ["policy_id", "user_id"],
+            ["policies.id", "policies.user_id"],
+            name="fk_conversations_policy_owner",
+            ondelete="SET NULL (policy_id)",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_conversations_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_conversations")),
     )
-    op.create_index(op.f("ix_conversations_policy_id"), "conversations", ["policy_id"], unique=False)
+    op.create_index("ix_conversations_policy_id_user_id", "conversations", ["policy_id", "user_id"], unique=False)
     op.create_index("ix_conversations_user_id_created_at", "conversations", ["user_id", "created_at"], unique=False)
     op.create_table(
         "documents",
@@ -203,13 +243,18 @@ def upgrade() -> None:
         sa.CheckConstraint("pages is null or pages > 0", name=op.f("ck_documents_pages")),
         sa.CheckConstraint("version > 0", name=op.f("ck_documents_version")),
         sa.ForeignKeyConstraint(
-            ["policy_id"], ["policies.id"], name=op.f("fk_documents_policy_id_policies"), ondelete="CASCADE"
+            ["policy_id", "user_id"],
+            ["policies.id", "policies.user_id"],
+            name="fk_documents_policy_owner",
+            ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], name=op.f("fk_documents_user_id_users"), ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_documents")),
+        sa.UniqueConstraint("id", "policy_id", "user_id", name=op.f("uq_documents_id_policy_id_user_id")),
+        sa.UniqueConstraint("id", "policy_id", name=op.f("uq_documents_id_policy_id")),
         sa.UniqueConstraint("storage_key", name=op.f("uq_documents_storage_key")),
     )
-    op.create_index(op.f("ix_documents_policy_id"), "documents", ["policy_id"], unique=False)
+    op.create_index("ix_documents_policy_id_user_id", "documents", ["policy_id", "user_id"], unique=False)
     op.create_index(op.f("ix_documents_user_id"), "documents", ["user_id"], unique=False)
     op.create_index("ix_documents_user_id_sha256", "documents", ["user_id", "sha256"], unique=False)
     op.create_table(
@@ -223,18 +268,24 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
-            ["document_id"], ["documents.id"], name=op.f("fk_bill_checks_document_id_documents"), ondelete="CASCADE"
+            ["document_id", "policy_id", "user_id"],
+            ["documents.id", "documents.policy_id", "documents.user_id"],
+            name="fk_bill_checks_document_owner",
+            ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["policy_id"], ["policies.id"], name=op.f("fk_bill_checks_policy_id_policies"), ondelete="CASCADE"
+            ["policy_id", "user_id"],
+            ["policies.id", "policies.user_id"],
+            name="fk_bill_checks_policy_owner",
+            ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["user_id"], ["users.id"], name=op.f("fk_bill_checks_user_id_users"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_bill_checks")),
     )
-    op.create_index(op.f("ix_bill_checks_document_id"), "bill_checks", ["document_id"], unique=False)
-    op.create_index(op.f("ix_bill_checks_policy_id"), "bill_checks", ["policy_id"], unique=False)
+    op.create_index("ix_bill_checks_document_id", "bill_checks", ["document_id"], unique=False)
+    op.create_index("ix_bill_checks_policy_id_user_id", "bill_checks", ["policy_id", "user_id"], unique=False)
     op.create_index(op.f("ix_bill_checks_user_id"), "bill_checks", ["user_id"], unique=False)
     op.create_table(
         "messages",
@@ -288,10 +339,10 @@ def upgrade() -> None:
             ["policy_id"], ["policies.id"], name=op.f("fk_policy_fields_policy_id_policies"), ondelete="CASCADE"
         ),
         sa.ForeignKeyConstraint(
-            ["source_document_id"],
-            ["documents.id"],
-            name=op.f("fk_policy_fields_source_document_id_documents"),
-            ondelete="SET NULL",
+            ["source_document_id", "policy_id"],
+            ["documents.id", "documents.policy_id"],
+            name="fk_policy_fields_source_document_policy",
+            ondelete="SET NULL (source_document_id)",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_policy_fields")),
         sa.UniqueConstraint("policy_id", "version", "key", name=op.f("uq_policy_fields_policy_id_version_key")),
@@ -316,9 +367,14 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_feedback_user_id"), "feedback", ["user_id"], unique=False)
     # ### end Alembic commands ###
+    # Messages carry no user_id, so a trigger (not a foreign key) keeps feedback with its owner.
+    op.execute(FEEDBACK_OWNER_CHECK)
+    op.execute(FEEDBACK_OWNER_TRIGGER)
 
 
 def downgrade() -> None:
+    op.execute("drop trigger if exists feedback_owner_check on feedback")
+    op.execute("drop function if exists feedback_owner_check()")
     # ### commands auto generated by Alembic - please adjust! ###
     op.drop_index(op.f("ix_feedback_user_id"), table_name="feedback")
     op.drop_table("feedback")
@@ -327,15 +383,15 @@ def downgrade() -> None:
     op.drop_index("ix_messages_conversation_id_created_at", table_name="messages")
     op.drop_table("messages")
     op.drop_index(op.f("ix_bill_checks_user_id"), table_name="bill_checks")
-    op.drop_index(op.f("ix_bill_checks_policy_id"), table_name="bill_checks")
-    op.drop_index(op.f("ix_bill_checks_document_id"), table_name="bill_checks")
+    op.drop_index("ix_bill_checks_policy_id_user_id", table_name="bill_checks")
+    op.drop_index("ix_bill_checks_document_id", table_name="bill_checks")
     op.drop_table("bill_checks")
     op.drop_index("ix_documents_user_id_sha256", table_name="documents")
     op.drop_index(op.f("ix_documents_user_id"), table_name="documents")
-    op.drop_index(op.f("ix_documents_policy_id"), table_name="documents")
+    op.drop_index("ix_documents_policy_id_user_id", table_name="documents")
     op.drop_table("documents")
     op.drop_index("ix_conversations_user_id_created_at", table_name="conversations")
-    op.drop_index(op.f("ix_conversations_policy_id"), table_name="conversations")
+    op.drop_index("ix_conversations_policy_id_user_id", table_name="conversations")
     op.drop_table("conversations")
     op.drop_index(op.f("ix_sessions_user_id"), table_name="sessions")
     op.drop_table("sessions")
@@ -343,6 +399,7 @@ def downgrade() -> None:
     op.drop_table("policies")
     op.drop_index(op.f("ix_oauth_accounts_user_id"), table_name="oauth_accounts")
     op.drop_table("oauth_accounts")
+    op.drop_index("uq_consents_live", table_name="consents", postgresql_where=sa.text("revoked_at is null"))
     op.drop_index(op.f("ix_consents_user_id"), table_name="consents")
     op.drop_table("consents")
     op.drop_index(op.f("ix_auth_tokens_user_id"), table_name="auth_tokens")

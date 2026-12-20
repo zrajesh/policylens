@@ -1,4 +1,5 @@
-"""Async engine and session factory. Created once by the composition root, disposed on shutdown."""
+"""Async engine and session factory for repositories. The composition root creates one engine per process
+(and disposes it on shutdown) once the first repository needs it (feature 1.1)."""
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 

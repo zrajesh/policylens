@@ -18,6 +18,8 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     LargeBinary,
@@ -119,6 +121,7 @@ class AuthToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
 
 
 class LoginAttempt(Base):
@@ -128,7 +131,7 @@ class LoginAttempt(Base):
         Index("ix_login_attempts_ip_hash_at", "ip_hash", "at"),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     email_hash: Mapped[str] = mapped_column(Text, nullable=False)
     ip_hash: Mapped[str] = mapped_column(Text, nullable=False)
     succeeded: Mapped[bool] = mapped_column(Boolean, nullable=False)
@@ -137,6 +140,7 @@ class LoginAttempt(Base):
 
 class Session(Base):
     __tablename__ = "sessions"
+    __table_args__ = (CheckConstraint("expires_at > created_at", name="expires_after_created"),)
 
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = _user_fk()
@@ -145,10 +149,20 @@ class Session(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     user_agent: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
 
 
 class Consent(Base):
     __tablename__ = "consents"
+    __table_args__ = (
+        CheckConstraint("length(kind) > 0", name="kind_not_empty"),
+        CheckConstraint("length(version) > 0", name="version_not_empty"),
+        CheckConstraint("revoked_at is null or revoked_at >= granted_at", name="revoked_after_granted"),
+        # At most one live grant per user, kind and version.
+        Index(
+            "uq_consents_live", "user_id", "kind", "version", unique=True, postgresql_where=text("revoked_at is null")
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = _user_fk()
@@ -156,6 +170,7 @@ class Consent(Base):
     version: Mapped[str] = mapped_column(String(32), nullable=False)
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = _updated()
 
 
 class Policy(Base):
@@ -164,6 +179,8 @@ class Policy(Base):
         Index("ix_policies_user_id_created_at", "user_id", "created_at"),
         CheckConstraint("period_end is null or period_start is null or period_end >= period_start", name="period"),
         CheckConstraint("active_version is null or active_version > 0", name="active_version"),
+        # Target for composite foreign keys that pin child rows to the policy's owner.
+        UniqueConstraint("id", "user_id"),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -190,12 +207,21 @@ class Document(Base):
         CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
         CheckConstraint("pages is null or pages > 0", name="pages"),
         CheckConstraint("version > 0", name="version"),
+        # A document belongs to a policy of the same user.
+        ForeignKeyConstraint(
+            ["policy_id", "user_id"],
+            ["policies.id", "policies.user_id"],
+            ondelete="CASCADE",
+            name="fk_documents_policy_owner",
+        ),
+        Index("ix_documents_policy_id_user_id", "policy_id", "user_id"),
+        # Targets for composite foreign keys from policy_fields and bill_checks.
+        UniqueConstraint("id", "policy_id"),
+        UniqueConstraint("id", "policy_id", "user_id"),
     )
 
     id: Mapped[uuid.UUID] = _pk()
-    policy_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    policy_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     user_id: Mapped[uuid.UUID] = _user_fk()
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     storage_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
@@ -214,6 +240,13 @@ class PolicyField(Base):
         UniqueConstraint("policy_id", "version", "key"),
         CheckConstraint("confidence is null or (confidence >= 0 and confidence <= 1)", name="confidence"),
         CheckConstraint("page is null or page > 0", name="page"),
+        # The source document must belong to the same policy.
+        ForeignKeyConstraint(
+            ["source_document_id", "policy_id"],
+            ["documents.id", "documents.policy_id"],
+            ondelete="SET NULL (source_document_id)",
+            name="fk_policy_fields_source_document_policy",
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -224,9 +257,7 @@ class PolicyField(Base):
     key: Mapped[str] = mapped_column(String(64), nullable=False)
     value: Mapped[str | None] = mapped_column(Text)
     unit: Mapped[str | None] = mapped_column(String(32))
-    source_document_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="SET NULL"), index=True
-    )
+    source_document_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
     page: Mapped[int | None] = mapped_column(Integer)
     clause_id: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(Float)
@@ -235,15 +266,23 @@ class PolicyField(Base):
 
 class Conversation(Base):
     __tablename__ = "conversations"
-    __table_args__ = (Index("ix_conversations_user_id_created_at", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_conversations_user_id_created_at", "user_id", "created_at"),
+        # A conversation can only be about one of its owner's policies.
+        ForeignKeyConstraint(
+            ["policy_id", "user_id"],
+            ["policies.id", "policies.user_id"],
+            ondelete="SET NULL (policy_id)",
+            name="fk_conversations_policy_owner",
+        ),
+        Index("ix_conversations_policy_id_user_id", "policy_id", "user_id"),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    policy_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("policies.id", ondelete="SET NULL"), index=True
-    )
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     title: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
@@ -278,6 +317,9 @@ class Message(Base):
 
 
 class Feedback(Base):
+    """Only the conversation's owner can rate its messages: enforced by the trigger
+    feedback_owner_check (migration 0001), since messages carry no user_id of their own."""
+
     __tablename__ = "feedback"
     __table_args__ = (
         UniqueConstraint("message_id", "user_id"),
@@ -297,15 +339,28 @@ class Feedback(Base):
 
 class BillCheck(Base):
     __tablename__ = "bill_checks"
+    __table_args__ = (
+        # The policy and the bill document both belong to the user, and the bill to that policy.
+        ForeignKeyConstraint(
+            ["policy_id", "user_id"],
+            ["policies.id", "policies.user_id"],
+            ondelete="CASCADE",
+            name="fk_bill_checks_policy_owner",
+        ),
+        ForeignKeyConstraint(
+            ["document_id", "policy_id", "user_id"],
+            ["documents.id", "documents.policy_id", "documents.user_id"],
+            ondelete="CASCADE",
+            name="fk_bill_checks_document_owner",
+        ),
+        Index("ix_bill_checks_policy_id_user_id", "policy_id", "user_id"),
+        Index("ix_bill_checks_document_id", "document_id"),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     user_id: Mapped[uuid.UUID] = _user_fk()
-    policy_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    document_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    policy_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="pending")
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created()
@@ -319,7 +374,7 @@ class AuditLog(Base):
         Index("ix_audit_log_resource_type_resource_id", "resource_type", "resource_id"),
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     # The audit trail outlives the account it describes (PRD F7), so the actor is set null, not cascaded.
     actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     action: Mapped[str] = mapped_column(String(64), nullable=False)
