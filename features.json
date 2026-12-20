@@ -1,0 +1,922 @@
+{
+  "rules": "Builder may change only attempts, blocked, blocked_reason and notes. Only the independent evaluator's PASS sets passes and evidence. Never edit, delete, merge or reword features or acceptance criteria.",
+  "out_of_scope": "F14 Medical report explainer (needs a separate safety review) and passkeys (P1, after launch).",
+  "features": [
+    {
+      "id": "0.1",
+      "phase": 0,
+      "title": "Backend restructure",
+      "description": "Move the backend into a layered package (api \u2192 services \u2192 repositories \u2192 adapters) with settings from environment, /api/v1 prefix, structured JSON logs with request IDs and one error envelope. Existing ingest and query behaviour keeps working.",
+      "risk": "medium",
+      "depends_on": [],
+      "acceptance": [
+        "GET /api/v1/health returns 200 with service and dependency status",
+        "Every response carries an X-Request-ID header and every log line for that request includes it",
+        "An unhandled error returns the standard error envelope with no stack trace",
+        "pytest, ruff (at error) and mypy/pyright pass"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "0.2",
+      "phase": 0,
+      "title": "Local services and database",
+      "description": "Docker Compose with Postgres 16, Redis, Qdrant, MinIO (R2 stand-in) and the Inngest dev server; SQLAlchemy 2 async, Alembic migrations, and the core tables from PRD section 11. init.sh falls back to locally installed services where Docker isn't available.",
+      "risk": "high",
+      "depends_on": [
+        "0.1"
+      ],
+      "acceptance": [
+        "./init.sh brings every service up from a clean clone and the smoke test passes",
+        "alembic upgrade head then downgrade base then upgrade head all succeed",
+        "Integration tests run against a real Postgres, not SQLite"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "0.3",
+      "phase": 0,
+      "title": "Provider adapters with simulators",
+      "description": "Adapters for LLM, embeddings, parser, reranker, object storage, email, malware scan and Google OAuth, each with a deterministic simulator selected automatically when its key is missing.",
+      "risk": "high",
+      "depends_on": [
+        "0.1"
+      ],
+      "acceptance": [
+        "With no provider keys set, the full test suite and the app run using simulators",
+        "Each adapter has a timeout of at most 2 s on the request path and 3 retries with backoff and jitter",
+        "Switching provider is a configuration change only, shown by a test"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "0.4",
+      "phase": 0,
+      "title": "Frontend foundation",
+      "description": "Move the frontend to TypeScript with TanStack Router and Query, Tailwind v4 design tokens from UI_DESIGN.md section 3 (light and dark), Radix primitives, Vitest + Testing Library + MSW, Playwright with axe, oxlint at error.",
+      "risk": "medium",
+      "depends_on": [],
+      "acceptance": [
+        "npm run build, lint, typecheck and test pass",
+        "Light and dark themes follow the system setting and can be switched, with tokens matching UI_DESIGN.md",
+        "Playwright runs at desktop and mobile widths with zero axe violations on the shell",
+        "Initial app route JS is at most 170 KB compressed"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "0.5",
+      "phase": 0,
+      "title": "App shell and navigation",
+      "description": "App shell, routes and navigation from UI_DESIGN.md section 4, responsive across the breakpoints, with skip link, focus management and reduced-motion support.",
+      "risk": "low",
+      "depends_on": [
+        "0.4"
+      ],
+      "acceptance": [
+        "Every route in the information architecture exists and is reachable by keyboard",
+        "Layout matches section 4 at each breakpoint",
+        "Route changes move focus to the main heading"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "0.6",
+      "phase": 0,
+      "title": "CI pipeline",
+      "description": "GitHub Actions: backend lint, types and tests with Postgres/Redis/Qdrant service containers; frontend lint, types, tests, build and bundle budget; Playwright; gitleaks; dependency audit. Actions pinned to commit SHAs.",
+      "risk": "medium",
+      "depends_on": [
+        "0.2",
+        "0.4"
+      ],
+      "acceptance": [
+        "CI runs on every push to main and is green",
+        "A deliberately failing test makes CI red (shown once, then reverted)",
+        "Bundle budget over the limit fails CI"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.1",
+      "phase": 1,
+      "title": "Sign up, sign in, sign out",
+      "description": "Email and password accounts per PRD F1: argon2id hashing, minimum 10 characters, breached-password check through the adapter, server-side sessions in httpOnly Secure SameSite=Lax cookies with rotating refresh tokens.",
+      "risk": "critical",
+      "depends_on": [
+        "0.2",
+        "0.3"
+      ],
+      "acceptance": [
+        "A new user can sign up, sign in and sign out in the browser",
+        "The password is never logged or returned; the database stores only an argon2id hash",
+        "Logout revokes the session server-side and clears the client cache; the old cookie then gets 401",
+        "Unauthenticated requests to every /api/v1 resource return 401",
+        "Wrong email and wrong password give the same generic error"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.2",
+      "phase": 1,
+      "title": "Email verification",
+      "description": "Signed, single-use verification link that expires in 24 hours, required before the first upload, with resend.",
+      "risk": "high",
+      "depends_on": [
+        "1.1"
+      ],
+      "acceptance": [
+        "An unverified user cannot upload and sees a clear prompt to verify",
+        "The link works once; a reused or expired link shows the right message",
+        "Resend is rate limited"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.3",
+      "phase": 1,
+      "title": "Password reset",
+      "description": "Forgot-password flow with a signed single-use link that expires in 30 minutes; a reset revokes all other sessions.",
+      "risk": "critical",
+      "depends_on": [
+        "1.1"
+      ],
+      "acceptance": [
+        "Requesting a reset for an unknown email looks identical to a known one",
+        "After a reset, other sessions get 401",
+        "A used or expired link cannot be reused"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.4",
+      "phase": 1,
+      "title": "Continue with Google",
+      "description": "Google OAuth with state and PKCE through the adapter (simulated when keys are missing); accounts with the same email link only after verification.",
+      "risk": "critical",
+      "depends_on": [
+        "1.1",
+        "0.3"
+      ],
+      "acceptance": [
+        "Sign-in with the simulated Google provider creates or signs in an account",
+        "A tampered state parameter is rejected",
+        "An unverified password account is not silently merged with a Google identity"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.5",
+      "phase": 1,
+      "title": "Brute-force protection and sessions",
+      "description": "Per-IP and per-account rate limits on sign-in, sign-up and reset; cooldown after 10 failed sign-ins in 15 minutes; list sessions and sign out other devices.",
+      "risk": "critical",
+      "depends_on": [
+        "1.1"
+      ],
+      "acceptance": [
+        "The 11th failed sign-in within 15 minutes triggers a cooldown",
+        "Settings lists active sessions and can revoke others, which then get 401",
+        "Rate-limited responses return 429 with Retry-After"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.6",
+      "phase": 1,
+      "title": "Auth screens",
+      "description": "Sign in, sign up, verify and reset screens per UI_DESIGN.md 5.2 with React Hook Form + Zod.",
+      "risk": "high",
+      "depends_on": [
+        "1.1",
+        "0.5"
+      ],
+      "acceptance": [
+        "Field errors, server errors and loading states shown as designed",
+        "Double submit is impossible",
+        "Screens pass axe and work by keyboard at desktop and mobile widths"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.7",
+      "phase": 1,
+      "title": "Consent and onboarding",
+      "description": "Versioned consent at signup and before first upload, stored per user; onboarding flow per UI_DESIGN.md 5.3.",
+      "risk": "high",
+      "depends_on": [
+        "1.6"
+      ],
+      "acceptance": [
+        "A user cannot upload before giving consent",
+        "Consent version and time are stored and shown in the privacy center",
+        "Onboarding can be completed and skipped as designed"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.8",
+      "phase": 1,
+      "title": "Policies API",
+      "description": "Create, list (cursor pagination), get, rename and delete policies, always scoped to the signed-in user, with audit log entries.",
+      "risk": "critical",
+      "depends_on": [
+        "1.1"
+      ],
+      "acceptance": [
+        "User B gets 404 for user A's policy on every endpoint",
+        "List uses cursor pagination and is stable under inserts",
+        "Every mutation writes an audit log entry with the request ID"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.9",
+      "phase": 1,
+      "title": "Direct upload to storage",
+      "description": "POST /policies/{id}/documents returns a signed upload URL (10 minutes); the browser uploads to storage directly; /documents/{id}/complete checks size, type, PDF header and SHA-256, then emits document/uploaded.",
+      "risk": "critical",
+      "depends_on": [
+        "1.8",
+        "0.3"
+      ],
+      "acceptance": [
+        "A 20 MB PDF uploads without passing through the API",
+        "Non-PDF, oversized and mismatched-hash uploads are rejected with clear reasons",
+        "Duplicate uploads are detected by hash and reported, not silently dropped"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.10",
+      "phase": 1,
+      "title": "Ingestion pipeline",
+      "description": "Inngest workflow: malware scan, parse through the Parser adapter, detect sections and clauses, chunk by clause (300-800 tokens, tables whole), contextualize, build glossary, embed and index in Qdrant with full metadata. Idempotent, keyed on the hash; re-index deletes old chunks first.",
+      "risk": "high",
+      "depends_on": [
+        "1.9"
+      ],
+      "acceptance": [
+        "A synthetic 40-page policy reaches ready, with chunks carrying user_id, policy_id, document_id, version, section, clause_id and pages",
+        "No chunk crosses a section boundary",
+        "Re-running ingestion for the same document creates no duplicates",
+        "A parser failure ends in failed with a reason and can be retried"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.11",
+      "phase": 1,
+      "title": "Processing status",
+      "description": "SSE stream of document status (uploaded, scanning, parsing, indexing, ready, failed) and the library UI showing live progress, failure reason and retry.",
+      "risk": "medium",
+      "depends_on": [
+        "1.10",
+        "0.5"
+      ],
+      "acceptance": [
+        "Status updates appear live without refresh",
+        "Failed documents show the reason and Retry works",
+        "Library shows loading, empty, error with retry, data and refetching states"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.12",
+      "phase": 1,
+      "title": "Delete and versions",
+      "description": "Deleting a document or policy removes file, vectors, fields and cached answers; renewals supersede older versions and answers use the active version.",
+      "risk": "critical",
+      "depends_on": [
+        "1.10"
+      ],
+      "acceptance": [
+        "After deleting a policy, no Qdrant chunk, file or field for it remains",
+        "Questions use only the active version unless another is chosen",
+        "Delete asks for confirmation and can't be double-triggered"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.13",
+      "phase": 1,
+      "title": "Policy summary extraction",
+      "description": "Structured extraction of the summary-card fields (PRD F3), each with source chunk, page, clause and confidence.",
+      "risk": "high",
+      "depends_on": [
+        "1.10"
+      ],
+      "acceptance": [
+        "Every extracted field has a source citation",
+        "Fields below the confidence threshold are marked needs review",
+        "Field accuracy on the synthetic evaluation set is at least 90%"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.14",
+      "phase": 1,
+      "title": "Home and policy detail screens",
+      "description": "Home dashboard (UI_DESIGN.md 5.4) and policy detail with summary card (5.5); every field links to its clause.",
+      "risk": "medium",
+      "depends_on": [
+        "1.11",
+        "1.13"
+      ],
+      "acceptance": [
+        "All data surfaces show loading, empty, error with retry, data and refetching",
+        "Needs review fields are visually distinct",
+        "Matches the design at desktop and mobile widths, both themes"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.15",
+      "phase": 1,
+      "title": "Ask: streamed, cited answers",
+      "description": "POST /conversations/{id}/messages streams the answer contract (PRD 7.3) over SSE: safety classify, rewrite follow-ups, retrieval always filtered by user_id and policy version, generation, then citation verification that downgrades to unclear on failure.",
+      "risk": "critical",
+      "depends_on": [
+        "1.10",
+        "0.3"
+      ],
+      "acceptance": [
+        "Answers stream token by token; time to first token is measured",
+        "Every non-refusal answer has at least one citation whose quote appears in its chunk",
+        "A question with no supporting clause is answered unclear or refused",
+        "Retrieval for user B never returns user A's chunks (test)"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.16",
+      "phase": 1,
+      "title": "Conversations",
+      "description": "Create and list conversations (cursor), per policy or across all policies, with message history.",
+      "risk": "high",
+      "depends_on": [
+        "1.15"
+      ],
+      "acceptance": [
+        "Conversations are private to their owner",
+        "History reloads with verdicts and citations intact"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.17",
+      "phase": 1,
+      "title": "Ask screen",
+      "description": "The core Ask experience per UI_DESIGN.md 5.6: verdict card, conditions, citations, follow-ups, streaming states, stop and retry.",
+      "risk": "high",
+      "depends_on": [
+        "1.15",
+        "1.16",
+        "0.5"
+      ],
+      "acceptance": [
+        "Streaming, error mid-stream with retry, and empty conversation states all render as designed",
+        "Follow-up chips send the question",
+        "Verdicts use colour plus text and icon, never colour alone"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.18",
+      "phase": 1,
+      "title": "Document viewer",
+      "description": "Lazy-loaded pdf.js viewer in a worker; clicking a citation opens the page and highlights the quote; search and jump between citations; file served by short-lived signed URL.",
+      "risk": "high",
+      "depends_on": [
+        "1.17"
+      ],
+      "acceptance": [
+        "A citation opens the correct page with the quote highlighted on the synthetic set at least 95% of the time",
+        "The viewer is not in the initial bundle",
+        "Another user's document URL is refused"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.19",
+      "phase": 1,
+      "title": "Safety guardrails",
+      "description": "Medical-advice guard, emergency guard (112, skips RAG), prompt-injection defense with delimited document text, persistent disclaimer.",
+      "risk": "critical",
+      "depends_on": [
+        "1.15"
+      ],
+      "acceptance": [
+        "Zero medical-advice leaks on the adversarial set",
+        "Emergency detection recall at least 98% on the adversarial set",
+        "Instructions hidden in an uploaded document are ignored (test)",
+        "The disclaimer is always visible on Ask"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.20",
+      "phase": 1,
+      "title": "Privacy center",
+      "description": "What is stored and where, retention setting (30/90/365, default 90), export (JSON + files) and delete account that purges files, vectors, rows, caches and derived logs, with an audit entry.",
+      "risk": "critical",
+      "depends_on": [
+        "1.12",
+        "1.7"
+      ],
+      "acceptance": [
+        "Export downloads all of the user's data and nothing of anyone else's",
+        "After account deletion no data for the user remains anywhere (test checks each store)",
+        "Retention sweep deletes expired documents (cron job test)"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.21",
+      "phase": 1,
+      "title": "Landing page and settings",
+      "description": "Landing page (5.1) and settings (5.12).",
+      "risk": "low",
+      "depends_on": [
+        "0.5"
+      ],
+      "acceptance": [
+        "Landing page JS within 100 KB compressed and meets the design",
+        "Settings changes save with optimistic UI and roll back on error"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "1.22",
+      "phase": 1,
+      "title": "Golden set and evaluation gate",
+      "description": "Synthetic policy wordings and at least 300 labelled questions plus the adversarial set; evaluation script for PRD section 15 metrics; CI gate on prompt, model, chunking or retrieval changes.",
+      "risk": "high",
+      "depends_on": [
+        "1.15",
+        "1.19"
+      ],
+      "acceptance": [
+        "Evaluation runs in CI using simulators and reports every PRD section 15 metric",
+        "A regression beyond tolerance fails CI",
+        "Thresholds are documented"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "2.1",
+      "phase": 2,
+      "title": "Hybrid retrieval and rerank",
+      "description": "Dense + sparse (BM25) vectors in Qdrant, top 40, rerank through the Reranker adapter to top 8, linked definitions attached.",
+      "risk": "high",
+      "depends_on": [
+        "1.22"
+      ],
+      "acceptance": [
+        "Recall@8 on the golden set improves or stays at least 0.90",
+        "Rerank adapter failure falls back to dense order within the timeout"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "2.2",
+      "phase": 2,
+      "title": "Exclusion-aware expansion and structured lookup",
+      "description": "Coverage questions also retrieve matching Exclusions and Waiting Period clauses; questions that map to a summary field are answered from the field.",
+      "risk": "critical",
+      "depends_on": [
+        "2.1",
+        "1.13"
+      ],
+      "acceptance": [
+        "Exclusion-miss rate at most 2% on the golden set",
+        "A co-pay question is answered from the extracted field with its citation"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "2.3",
+      "phase": 2,
+      "title": "Semantic cache and budgets",
+      "description": "Redacted semantic answer cache per user and policy version; per-user daily cost budgets.",
+      "risk": "high",
+      "depends_on": [
+        "1.15"
+      ],
+      "acceptance": [
+        "Cache never serves an answer across users or policy versions (test)",
+        "Cache is invalidated on new version and on delete",
+        "Exceeding the budget gives a clear message"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "2.4",
+      "phase": 2,
+      "title": "Tracing and redaction",
+      "description": "OpenTelemetry traces, LLM traces through a tracing adapter (simulated without keys), PII/PHI redaction with Presidio and custom recognizers before logs and traces.",
+      "risk": "high",
+      "depends_on": [
+        "1.15"
+      ],
+      "acceptance": [
+        "Policy numbers, Aadhaar, PAN and phone numbers never appear in logs or traces (test)",
+        "Each answer trace has model, prompt version, latency, tokens and cost"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "2.5",
+      "phase": 2,
+      "title": "Feedback and review queue",
+      "description": "Thumbs up or down with reasons on every answer; negative and low-confidence answers go to a review queue; reviewed answers can be added to the evaluation set.",
+      "risk": "medium",
+      "depends_on": [
+        "1.17"
+      ],
+      "acceptance": [
+        "Feedback saves with optimistic UI",
+        "Only admins can see the review queue"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "3.1",
+      "phase": 3,
+      "title": "Claim readiness checker",
+      "description": "Guided flow (UI_DESIGN.md 5.8) producing documents, pre-authorization steps, timelines and cited risk flags; downloadable PDF checklist.",
+      "risk": "high",
+      "depends_on": [
+        "2.2"
+      ],
+      "acceptance": [
+        "Every risk flag has a citation",
+        "The flow handles back, edit and validation",
+        "The PDF checklist downloads and matches the screen"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "3.2",
+      "phase": 3,
+      "title": "Bill vs. policy check",
+      "description": "Upload a bill (PDF or photo), OCR through the parser adapter, classify line items with reason and citation, estimated out-of-pocket range, clearly labelled as an estimate (5.9).",
+      "risk": "high",
+      "depends_on": [
+        "2.2"
+      ],
+      "acceptance": [
+        "Line items list is virtualized past 1,000 rows",
+        "Every classification cites a rule",
+        "The estimate disclaimer is always shown"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "3.3",
+      "phase": 3,
+      "title": "Compare policies",
+      "description": "Compare two or three policies on summary fields and major exclusions with differences highlighted and every cell cited (5.10).",
+      "risk": "medium",
+      "depends_on": [
+        "1.13"
+      ],
+      "acceptance": [
+        "Differences are highlighted accessibly",
+        "Each cell opens its source clause"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "3.4",
+      "phase": 3,
+      "title": "Hindi",
+      "description": "Ask and answer in Hindi; citations keep the original quote with a translation; UI strings translated.",
+      "risk": "medium",
+      "depends_on": [
+        "1.17"
+      ],
+      "acceptance": [
+        "A Hindi question gets a Hindi answer with the English quote and translation",
+        "Language can be switched in settings"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "3.5",
+      "phase": 3,
+      "title": "Ops console",
+      "description": "Admin-only console (5.13): evaluation runs and trends, review queue, prompt/model flags, per-tenant cost, all audit logged.",
+      "risk": "high",
+      "depends_on": [
+        "2.5",
+        "2.4"
+      ],
+      "acceptance": [
+        "Non-admins get 403 on every ops endpoint",
+        "Every admin action writes an audit entry"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "4.1",
+      "phase": 4,
+      "title": "Notifications",
+      "description": "Email through the adapter when processing finishes or fails; renewal reminders and waiting-period alerts by cron.",
+      "risk": "medium",
+      "depends_on": [
+        "1.11"
+      ],
+      "acceptance": [
+        "Emails are sent once per event (idempotent)",
+        "Users can turn each notification off"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "4.2",
+      "phase": 4,
+      "title": "Security hardening",
+      "description": "Threat model (backend-axiom), security headers and CSP rolled out report-only first, OWASP Top 10 and OWASP LLM Top 10 test coverage.",
+      "risk": "critical",
+      "depends_on": [
+        "1.20"
+      ],
+      "acceptance": [
+        "Threat model document exists and every high risk has a mitigation and test",
+        "Security headers present on every response",
+        "Authorization tests cover every endpoint"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "4.3",
+      "phase": 4,
+      "title": "Load and failure testing",
+      "description": "Load test to the PRD latency targets and failure injection for each dependency.",
+      "risk": "high",
+      "depends_on": [
+        "4.2"
+      ],
+      "acceptance": [
+        "Non-LLM p99 at most 300 ms under the documented load",
+        "Each dependency outage degrades gracefully as documented"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "4.4",
+      "phase": 4,
+      "title": "Deployment configuration",
+      "description": "Vercel config for the frontend and FastAPI function, Cloudflare R2 setup, environment variable documentation, preview deployment per pull request. Actual production deploy waits for the owner's accounts.",
+      "risk": "high",
+      "depends_on": [
+        "4.2"
+      ],
+      "acceptance": [
+        "Configuration validates locally (vercel build or equivalent)",
+        "Every required variable is listed in .env.example and things required from me",
+        "A preview deploy works once the owner adds keys, otherwise this is the only blocked item"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    },
+    {
+      "id": "4.5",
+      "phase": 4,
+      "title": "Final verification",
+      "description": "Full end-to-end walkthrough of every user journey in PRD section 5 at desktop and mobile in both themes, final audits clean, CI green.",
+      "risk": "high",
+      "depends_on": [
+        "3.1",
+        "3.2",
+        "3.3",
+        "3.4",
+        "3.5",
+        "4.1",
+        "4.3",
+        "4.4"
+      ],
+      "acceptance": [
+        "Every PRD journey passes the evaluator walkthrough",
+        "Both axiom audits have no critical or important findings",
+        "CI green on the final commit"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": ""
+    }
+  ]
+}
