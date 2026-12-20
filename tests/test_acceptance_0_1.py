@@ -8,14 +8,14 @@ from fastapi.testclient import TestClient
 
 
 @pytest.fixture()
-def client(monkeypatch):
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("INNGEST_DEV", "1")
     import main
 
     return TestClient(main.app, raise_server_exceptions=False)
 
 
-def test_health_reports_service_and_dependencies(client):
+def test_health_reports_service_and_dependencies(client: TestClient) -> None:
     r = client.get("/api/v1/health")
     assert r.status_code == 200
     body = r.json()
@@ -24,7 +24,7 @@ def test_health_reports_service_and_dependencies(client):
     assert isinstance(body["dependencies"], dict)
 
 
-def test_every_response_has_request_id(client):
+def test_every_response_has_request_id(client: TestClient) -> None:
     r = client.get("/api/v1/health")
     assert r.headers["X-Request-ID"]
     r2 = client.get("/api/v1/health", headers={"X-Request-ID": "abc-123"})
@@ -32,7 +32,7 @@ def test_every_response_has_request_id(client):
     assert client.get("/api/v1/nope").headers["X-Request-ID"]
 
 
-def test_log_lines_carry_request_id(client, caplog):
+def test_log_lines_carry_request_id(client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
     client.get("/api/v1/health", headers={"X-Request-ID": "req-log-1"})
     lines = [r for r in caplog.records if getattr(r, "request_id", None) == "req-log-1"]
@@ -44,11 +44,11 @@ def test_log_lines_carry_request_id(client, caplog):
     assert out["request_id"] == "req-log-1"
 
 
-def test_unhandled_error_uses_envelope_without_stack_trace(client):
+def test_unhandled_error_uses_envelope_without_stack_trace(client: TestClient) -> None:
     from main import app
 
     @app.get("/api/v1/_boom")
-    async def boom():
+    async def boom() -> None:
         raise RuntimeError("secret internal detail")
 
     r = client.get("/api/v1/_boom")
@@ -60,7 +60,7 @@ def test_unhandled_error_uses_envelope_without_stack_trace(client):
     assert "Traceback" not in r.text
 
 
-def test_http_and_validation_errors_use_envelope(client):
+def test_http_and_validation_errors_use_envelope(client: TestClient) -> None:
     r = client.post("/api/v1/query", json={"question": ""})
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "validation_error"
@@ -68,7 +68,7 @@ def test_http_and_validation_errors_use_envelope(client):
     assert r.json()["error"]["code"]
 
 
-def test_layers_exist():
+def test_layers_exist() -> None:
     import policylens.adapters  # noqa: F401,E401
     from policylens.core.settings import Settings
 

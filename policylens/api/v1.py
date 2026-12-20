@@ -24,6 +24,12 @@ def build_router(  # noqa: C901 - route table, one nested handler per endpoint
 ) -> APIRouter:
     router = APIRouter()
 
+    async def _send(event: inngest.Event) -> list[str]:
+        try:
+            return await inngest_client.send(event)
+        except Exception:  # SDK raises several types; any failure means the queue is unreachable
+            raise HTTPException(502, "Could not reach the job queue") from None
+
     @router.get("/health")
     async def health() -> dict[str, object]:
         return await check_health(settings)
@@ -52,16 +58,12 @@ def build_router(  # noqa: C901 - route table, one nested handler per endpoint
                 raise HTTPException(400, "File is not a valid PDF")
 
         source_id = SAFE_NAME_RE.sub("_", original)
-        ids = await inngest_client.send(
-            inngest.Event(name="rag/ingest_pdf", data={"pdf_path": str(dest), "source_id": source_id})
-        )
+        ids = await _send(inngest.Event(name="rag/ingest_pdf", data={"pdf_path": str(dest), "source_id": source_id}))
         return EventAccepted(event_id=ids[0])
 
     @router.post("/query", response_model=EventAccepted, status_code=202)
     async def query(req: QueryRequest) -> EventAccepted:
-        ids = await inngest_client.send(
-            inngest.Event(name="rag/query_pdf_ai", data={"question": req.question, "top_k": req.top_k})
-        )
+        ids = await _send(inngest.Event(name="rag/query_pdf_ai", data={"question": req.question, "top_k": req.top_k}))
         return EventAccepted(event_id=ids[0])
 
     @router.get("/runs/{event_id}", response_model=RunStatus)
