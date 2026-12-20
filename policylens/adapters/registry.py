@@ -4,7 +4,7 @@ For every capability, `<CAPABILITY>_PROVIDER` is "auto" (default: the real provi
 set, otherwise the simulator), "simulator", or the real provider's name. Production refuses simulators.
 """
 
-import hashlib
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -34,9 +34,13 @@ from policylens.domain.ports import (
 
 CAPABILITIES = ("llm", "embeddings", "parser", "reranker", "storage", "email", "malware", "oauth")
 
-# On the request path: at most 2 s per attempt (PRD section 12). Background jobs move whole files.
-REQUEST_PATH = RetryPolicy(timeout_s=2.0, retries=3, base_delay_s=0.1, max_delay_s=1.0)
-BACKGROUND = RetryPolicy(timeout_s=30.0, retries=3, base_delay_s=0.5, max_delay_s=8.0)
+# On the request path the whole call, retries included, takes at most 2 s (PRD section 12); each
+# attempt gets up to 1.5 s of that. Background jobs move whole files, so they get more.
+REQUEST_PATH = RetryPolicy(timeout_s=1.5, retries=3, base_delay_s=0.05, max_delay_s=0.4, deadline_s=2.0)
+BACKGROUND = RetryPolicy(timeout_s=30.0, retries=3, base_delay_s=0.5, max_delay_s=8.0, deadline_s=180.0)
+
+# Simulators are only for local development and tests. Every other environment needs real providers.
+SIMULATOR_ENVIRONMENTS = frozenset({"development", "test"})
 
 
 @dataclass(frozen=True)
@@ -90,6 +94,8 @@ def resolve(capability: str, settings: Settings) -> str:
     choice = str(getattr(settings, f"{capability}_provider")).strip().lower()
     missing = [env for env, attr in spec.keys if not getattr(settings, attr)]
     if choice == "auto":
+        if 0 < len(missing) < len(spec.keys):
+            raise ConfigError(f"{capability} has only some of its keys set; also set {', '.join(missing)}")
         return "simulator" if missing else spec.real
     if choice == "simulator":
         return "simulator"
@@ -107,22 +113,25 @@ def build_providers(
 ) -> Providers:
     """Build every adapter. `transport` and `retry_override` exist for tests (fake network, fake clock)."""
     chosen = {cap: resolve(cap, settings) for cap in CAPABILITIES}
-    if settings.environment == "production":
+    if settings.environment not in SIMULATOR_ENVIRONMENTS:
         simulated = [cap for cap, name in chosen.items() if name == "simulator"]
         if simulated:
-            raise ConfigError(f"Simulators are not allowed in production: {', '.join(simulated)}")
+            raise ConfigError(
+                f"Simulators are not allowed in {settings.environment}: {', '.join(simulated)}. "
+                "Set their provider keys, or APP_ENV=development for local use."
+            )
 
     def retry(cap: str) -> Retry:
         return retry_override or Retry(_SPECS[cap].policy)
 
     s = settings
-    sim_secret = hashlib.sha256(b"policylens-simulator-links:" + str(s.sim_dir).encode()).digest()
+    sim_secret = secrets.token_bytes(32)  # per process: simulated links can't be forged from outside
     real: dict[str, Callable[[], Any]] = {
         "llm": lambda: OpenAICompatibleLLM(
             _key(s.openai_api_key), s.llm_model, s.openai_base_url, retry("llm"), transport
         ),
         "embeddings": lambda: OpenAIEmbedder(
-            _key(s.openai_api_key), s.embed_model, s.openai_base_url, retry("embeddings"), transport
+            _key(s.openai_api_key), s.embed_model, s.openai_base_url, s.embed_dim, retry("embeddings"), transport
         ),
         "parser": lambda: LlamaParseParser(_key(s.llama_cloud_api_key), retry("parser"), transport),
         "reranker": lambda: CohereReranker(_key(s.cohere_api_key), s.rerank_model, retry("reranker"), transport),

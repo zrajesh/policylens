@@ -17,7 +17,8 @@ LLAMAPARSE_URL = "https://api.cloud.llamaindex.ai/api/v1/parsing"
 
 class LlamaParseParser:
     """Runs in ingestion jobs, not on the request path: upload, poll the job, fetch the pages.
-    Each HTTP call has the policy timeout and retries; the whole parse has `deadline_s`."""
+    Each HTTP call has the policy timeout and retries; the whole parse (upload, polling, result) has
+    `deadline_s`."""
 
     provider = "llamaparse"
     request_path = False
@@ -43,14 +44,13 @@ class LlamaParseParser:
         return self._retry.policy
 
     async def parse(self, content: bytes, filename: str) -> ParsedDocument:
-        async with client(self._transport, self.policy.timeout_s) as http:
-            job = await self._retry.call("parser.upload", lambda: self._upload(http, content, filename))
-            try:
-                async with asyncio.timeout(self._deadline_s):
-                    await self._wait(http, job)
-            except TimeoutError as exc:
-                raise UpstreamUnavailable("parser did not finish in time") from exc
-            return await self._retry.call("parser.result", lambda: self._result(http, job))
+        try:
+            async with asyncio.timeout(self._deadline_s), client(self._transport, self.policy.timeout_s) as http:
+                job = await self._retry.call("parser.upload", lambda: self._upload(http, content, filename))
+                await self._wait(http, job)
+                return await self._retry.call("parser.result", lambda: self._result(http, job))
+        except TimeoutError as exc:
+            raise UpstreamUnavailable("parser did not finish in time") from exc
 
     @property
     def _headers(self) -> dict[str, str]:

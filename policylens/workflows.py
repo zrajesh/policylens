@@ -2,13 +2,14 @@
 
 import datetime
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import inngest
 
 from policylens.core.settings import Settings
-from policylens.domain.models import Answer, ChunkedDocument, IndexResult, SearchResult
+from policylens.domain.errors import ServiceError
+from policylens.domain.models import Answer, ChunkedDocument, IndexResult
 from policylens.services.ingest import INGEST_EVENT
 from policylens.services.query import QUERY_EVENT
 from policylens.services.rag import RagService
@@ -27,6 +28,15 @@ def build_inngest_client(settings: Settings) -> inngest.Inngest:
     )
 
 
+async def _once[T](operation: Callable[[], Awaitable[T]]) -> T:
+    """Adapters already retried with backoff (adapters/resilience.py). A failure that reaches the
+    workflow is final, so Inngest must not multiply the retries."""
+    try:
+        return await operation()
+    except ServiceError as exc:
+        raise inngest.NonRetriableError(exc.message) from exc
+
+
 def build_functions(client: inngest.Inngest, rag: Callable[[], RagService]) -> list[inngest.Function[Any]]:
     @client.create_function(
         fn_id="RAG: Ingest PDF",
@@ -38,8 +48,12 @@ def build_functions(client: inngest.Inngest, rag: Callable[[], RagService]) -> l
         data = ctx.event.data
         pdf_path = str(data["pdf_path"])
         source_id = str(data.get("source_id") or pdf_path)
-        doc = await ctx.step.run("load-and-chunk", lambda: rag().load(pdf_path, source_id), output_type=ChunkedDocument)
-        result = await ctx.step.run("embed-and-upsert", lambda: rag().index(doc), output_type=IndexResult)
+        doc = await ctx.step.run(
+            "load-and-chunk", lambda: _once(lambda: rag().load(pdf_path, source_id)), output_type=ChunkedDocument
+        )
+        result = await ctx.step.run(
+            "embed-and-upsert", lambda: _once(lambda: rag().index(doc)), output_type=IndexResult
+        )
         return result.model_dump()
 
     @client.create_function(fn_id="RAG: Query PDF", trigger=inngest.TriggerEvent(event=QUERY_EVENT))
@@ -47,8 +61,9 @@ def build_functions(client: inngest.Inngest, rag: Callable[[], RagService]) -> l
         data = ctx.event.data
         question = str(data["question"])
         top_k = int(data.get("top_k", 5))
-        found = await ctx.step.run("embed-and-search", lambda: rag().search(question, top_k), output_type=SearchResult)
-        answer = await ctx.step.run("llm-answer", lambda: rag().answer(question, found), output_type=Answer)
+        answer = await ctx.step.run(
+            "search-and-answer", lambda: _once(lambda: rag().ask(question, top_k)), output_type=Answer
+        )
         return answer.model_dump()
 
     return [ingest_pdf, query_pdf]

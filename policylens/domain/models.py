@@ -21,6 +21,8 @@ class Answer(BaseModel):
     answer: str
     sources: list[str]
     num_contexts: int
+    # True when a provider failed and this is the fallback reply instead of a real answer.
+    degraded: bool = False
 
 
 class RunState(BaseModel):

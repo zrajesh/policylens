@@ -20,10 +20,13 @@ def _env_int(name: str, default: int) -> int:
     return int(os.getenv(name, str(default)))
 
 
+ENVIRONMENTS = frozenset({"development", "test", "staging", "production"})
+
+
 @dataclass(frozen=True)
 class Settings:
     service_name: str = "policylens"
-    environment: str = field(default_factory=lambda: _env("APP_ENV", "development"))
+    environment: str = field(default_factory=lambda: _env("APP_ENV", "development").strip().lower())
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
     upload_dir: Path = field(default_factory=lambda: Path(_env("UPLOAD_DIR", "uploads")).resolve())
     max_upload_bytes: int = field(default_factory=lambda: _env_int("MAX_UPLOAD_BYTES", 25 * 1024 * 1024))
@@ -91,6 +94,8 @@ class Settings:
 
     def validate(self) -> None:
         """Fail fast at startup on unsafe or incomplete configuration."""
+        if self.environment not in ENVIRONMENTS:
+            raise ConfigError(f"APP_ENV must be one of {', '.join(sorted(ENVIRONMENTS))}, not {self.environment!r}")
         if not self.inngest_dev:
             missing = [
                 name

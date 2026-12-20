@@ -1,7 +1,8 @@
 """Timeouts and retries for every outbound provider call.
 
-Each attempt is cut off at `timeout_s`. Transient failures (timeouts, connection errors, 408, 429 and
-5xx) are retried `retries` times with exponential backoff and full jitter; anything else fails at once.
+Each attempt is cut off at `timeout_s`, and the whole call (attempts and waits) at `deadline_s` when
+set. Transient failures (timeouts, connection errors, 408, 425, 429 and 5xx) are retried `retries`
+times with exponential backoff and full jitter, honouring Retry-After; anything else fails at once.
 Every failure reaches the caller as UpstreamUnavailable, never as a provider-specific exception.
 """
 
@@ -22,11 +23,15 @@ __all__ = ["REQUEST_PATH_MAX_TIMEOUT_S", "PermanentError", "Retry", "RetryPolicy
 T = TypeVar("T")
 log = logging.getLogger("policylens.providers")
 
-_TRANSIENT_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+_TRANSIENT_STATUS = frozenset({408, 425, 429})
 
 
 class TransientError(Exception):
     """Raised inside an attempt to ask for a retry (for example, a 503 or a job that is not ready)."""
+
+    def __init__(self, message: str, retry_after_s: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
 
 
 class PermanentError(Exception):
@@ -35,11 +40,20 @@ class PermanentError(Exception):
 
 def check_status(response: httpx.Response) -> httpx.Response:
     """Classify an HTTP response: transient statuses retry, other errors fail at once."""
-    if response.status_code in _TRANSIENT_STATUS:
-        raise TransientError(f"HTTP {response.status_code}")
+    if response.status_code in _TRANSIENT_STATUS or response.status_code >= 500:
+        raise TransientError(f"HTTP {response.status_code}", _retry_after(response))
     if response.status_code >= 400:
         raise PermanentError(f"HTTP {response.status_code}")
     return response
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    value = response.headers.get("retry-after", "")
+    try:
+        seconds = float(value)
+    except ValueError:
+        return None  # an HTTP date or garbage: fall back to our own backoff
+    return seconds if seconds >= 0 else None
 
 
 @dataclass
@@ -54,22 +68,35 @@ class Retry:
 
     async def call(self, operation: str, attempt: Callable[[], Awaitable[T]]) -> T:
         """Run `attempt` under the policy. `operation` names the call in logs and errors (no payloads)."""
+        loop = asyncio.get_running_loop()
+        deadline = None if self.policy.deadline_s is None else loop.time() + self.policy.deadline_s
         last = "unknown error"
         for n in range(self.policy.retries + 1):
+            budget = self.policy.timeout_s if deadline is None else min(self.policy.timeout_s, deadline - loop.time())
+            if budget <= 0:
+                last = "ran out of time"
+                break
+            retry_after: float | None = None
             try:
-                async with asyncio.timeout(self.policy.timeout_s):
+                async with asyncio.timeout(budget):
                     return await attempt()
-            except PermanentError as exc:
+            except (PermanentError, httpx.DecodingError) as exc:
                 log.warning("provider call failed", extra={"operation": operation, "reason": str(exc)})
                 raise UpstreamUnavailable(f"{operation} failed") from exc
             except (TimeoutError, httpx.TimeoutException):
                 last = "timed out"
-            except (TransientError, httpx.TransportError) as exc:
+            except TransientError as exc:
+                last, retry_after = str(exc), exc.retry_after_s
+            except httpx.TransportError as exc:
                 last = str(exc) or type(exc).__name__
-            if n < self.policy.retries:
-                await self.sleep(self.rng.uniform(0, self.policy.ceiling(n)))
-        log.warning(
-            "provider call gave up",
-            extra={"operation": operation, "reason": last, "attempts": self.policy.retries + 1},
-        )
+            if n == self.policy.retries:
+                break
+            delay = self.rng.uniform(0, self.policy.ceiling(n))
+            if retry_after is not None:
+                delay = max(delay, min(retry_after, self.policy.max_delay_s))
+            if deadline is not None and loop.time() + delay >= deadline:
+                last = f"{last}; no time left to retry"
+                break
+            await self.sleep(delay)
+        log.warning("provider call gave up", extra={"operation": operation, "reason": last})
         raise UpstreamUnavailable(f"{operation} is unavailable ({last})")

@@ -58,6 +58,7 @@ services:
     profiles: ["app"]
     env_file: .env
     environment:
+      APP_ENV: development
       DATABASE_URL: postgresql+asyncpg://policylens@postgres:5432/policylens
       REDIS_URL: redis://redis:6379/0
       S3_ENDPOINT_URL: http://minio:9000

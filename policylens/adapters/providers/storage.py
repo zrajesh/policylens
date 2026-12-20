@@ -5,6 +5,8 @@ import asyncio
 import hashlib
 import hmac
 import re
+import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -118,13 +120,22 @@ class S3Storage:
 
 class SimulatedStorage:
     """Objects live under `root/<bucket>/`. Presigned links point at a local simulator route
-    (added with direct upload, 1.9) and carry an HMAC so they can be checked there."""
+    (added with direct upload, 1.9) and carry an HMAC over an absolute expiry, checked by check_link."""
 
     provider = "simulator"
     request_path = False
 
-    def __init__(self, root: Path, bucket: str, public_base_url: str, link_secret: bytes, retry: Retry) -> None:
+    def __init__(
+        self,
+        root: Path,
+        bucket: str,
+        public_base_url: str,
+        link_secret: bytes,
+        retry: Retry,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         self._root = (root / "storage" / bucket).resolve()
+        self._clock = clock
         self._public = public_base_url.rstrip("/")
         self._secret = link_secret
         self._retry = retry
@@ -160,18 +171,25 @@ class SimulatedStorage:
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(self._path(key).unlink, True)
 
-    def signature(self, method: str, key: str, expires_s: int) -> str:
-        message = f"{method}\n{validate_key(key)}\n{expires_s}".encode()
+    def signature(self, method: str, key: str, expires_at: int, content_type: str = "") -> str:
+        """HMAC over the method, key, absolute expiry (Unix seconds) and, for uploads, the content type."""
+        message = f"{method}\n{validate_key(key)}\n{expires_at}\n{content_type}".encode()
         return hmac.new(self._secret, message, hashlib.sha256).hexdigest()
 
-    def _link(self, method: str, key: str, expires_s: int) -> str:
-        query = urlencode(
-            {"method": method, "expires": _check_expiry(expires_s), "sig": self.signature(method, key, expires_s)}
-        )
+    def check_link(self, method: str, key: str, expires_at: int, signature: str, content_type: str = "") -> bool:
+        """True when a link this simulator issued is genuine and not yet expired."""
+        if expires_at < self._clock():
+            return False
+        return hmac.compare_digest(signature, self.signature(method, key, expires_at, content_type))
+
+    def _link(self, method: str, key: str, expires_s: int, content_type: str = "") -> str:
+        expires_at = int(self._clock()) + _check_expiry(expires_s)
+        sig = self.signature(method, key, expires_at, content_type)
+        query = urlencode({"method": method, "expires": expires_at, "sig": sig})
         return f"{self._public}/{quote(validate_key(key), safe='/')}?{query}"
 
     def presign_put(self, key: str, content_type: str, expires_s: int) -> str:
-        return self._link("PUT", key, expires_s)
+        return self._link("PUT", key, expires_s, content_type)
 
     def presign_get(self, key: str, expires_s: int) -> str:
         return self._link("GET", key, expires_s)

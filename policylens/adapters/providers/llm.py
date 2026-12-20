@@ -14,8 +14,9 @@ from policylens.domain.ports import ChatMessage
 
 
 class OpenAICompatibleLLM:
-    """complete() is bounded by the policy timeout per attempt. stream() retries until the response
-    starts, then bounds every gap between chunks by the same timeout, so long answers can stream."""
+    """Every call streams, so the request-path budget (policy deadline, 2 s) bounds the time until the
+    answer starts, not the whole generation. After that each gap between chunks is bounded by the
+    policy timeout and the whole answer by `generation_s`. complete() collects the stream."""
 
     provider = "openai"
     request_path = True
@@ -27,73 +28,101 @@ class OpenAICompatibleLLM:
         base_url: str,
         retry: Retry,
         transport: httpx.AsyncBaseTransport | None = None,
+        generation_s: float = 60.0,
     ) -> None:
         self._api_key = api_key
         self._model = model
         self._url = f"{base_url.rstrip('/')}/chat/completions"
         self._retry = retry
         self._transport = transport
+        self._generation_s = generation_s
 
     @property
     def policy(self) -> RetryPolicy:
         return self._retry.policy
 
-    def _request(self, http: httpx.AsyncClient, body: dict[str, Any]) -> httpx.Request:
-        return http.build_request(
-            "POST", self._url, json={"model": self._model, **body}, headers={"Authorization": f"Bearer {self._api_key}"}
-        )
-
     async def complete(self, messages: list[ChatMessage], max_tokens: int = 1024, temperature: float = 0.2) -> str:
-        body = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature}
-        async with client(self._transport, self.policy.timeout_s) as http:
-
-            async def attempt() -> str:
-                data = json_body(check_status(await http.send(self._request(http, body))))
-                try:
-                    return str(data["choices"][0]["message"]["content"] or "").strip()
-                except (KeyError, IndexError, TypeError) as exc:
-                    raise malformed("choices[0].message.content") from exc
-
-            return await self._retry.call("llm.complete", attempt)
+        return "".join([piece async for piece in self.stream(messages, max_tokens, temperature)]).strip()
 
     async def stream(
         self, messages: list[ChatMessage], max_tokens: int = 1024, temperature: float = 0.2
     ) -> AsyncIterator[str]:
-        body = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature, "stream": True}
+        body = {
+            "model": self._model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": True,
+        }
+        headers = {"Authorization": f"Bearer {self._api_key}"}
         async with client(self._transport, self.policy.timeout_s) as http:
 
-            async def open_stream() -> httpx.Response:
-                response = await http.send(self._request(http, body), stream=True)
+            async def open_stream() -> tuple[httpx.Response, list[str] | None]:
+                request = http.build_request("POST", self._url, json=body, headers=headers)
+                response = await http.send(request, stream=True)
                 try:
-                    return check_status(response)
+                    check_status(response)
+                    if "text/event-stream" in response.headers.get("content-type", ""):
+                        return response, None
+                    # A server that ignores "stream" answers with one JSON body: read it within the attempt.
+                    await response.aread()
+                    return response, [_message_content(json_body(response))]
                 except Exception:
                     await response.aclose()
                     raise
 
-            response = await self._retry.call("llm.stream", open_stream)
+            response, whole = await self._retry.call("llm.stream", open_stream)
             try:
-                lines = response.aiter_lines()
-                while True:
-                    try:
-                        async with asyncio.timeout(self.policy.timeout_s):
-                            line = await anext(lines)
-                    except StopAsyncIteration:
-                        return
-                    except (TimeoutError, httpx.HTTPError) as exc:
-                        raise UpstreamUnavailable("llm.stream was interrupted") from exc
-                    if not line.startswith("data:"):
-                        continue
-                    payload = line.removeprefix("data:").strip()
-                    if payload == "[DONE]":
-                        return
-                    try:
-                        piece = json.loads(payload)["choices"][0]["delta"].get("content") or ""
-                    except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError) as exc:
-                        raise UpstreamUnavailable("llm.stream sent an unexpected chunk") from exc
-                    if piece:
-                        yield piece
+                if whole is not None:
+                    for piece in whole:
+                        if piece:
+                            yield piece
+                    return
+                async for piece in self._pieces(response):
+                    yield piece
             finally:
                 await response.aclose()
+
+    async def _pieces(self, response: httpx.Response) -> AsyncIterator[str]:
+        loop = asyncio.get_running_loop()
+        stop_at = loop.time() + self._generation_s
+        lines = response.aiter_lines()
+        while True:
+            gap = min(self.policy.timeout_s, stop_at - loop.time())
+            try:
+                if gap <= 0:
+                    raise TimeoutError
+                async with asyncio.timeout(gap):
+                    line = await anext(lines)
+            except StopAsyncIteration:
+                return
+            except (TimeoutError, httpx.HTTPError) as exc:
+                raise UpstreamUnavailable("llm.stream was interrupted") from exc
+            if not line.startswith("data:"):
+                continue
+            payload = line.removeprefix("data:").strip()
+            if payload == "[DONE]":
+                return
+            try:
+                piece = json.loads(payload)["choices"][0]["delta"].get("content")
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError) as exc:
+                raise UpstreamUnavailable("llm.stream sent an unexpected chunk") from exc
+            if piece is not None and not isinstance(piece, str):
+                raise UpstreamUnavailable("llm.stream sent an unexpected chunk")
+            if piece:
+                yield piece
+
+
+def _message_content(data: Any) -> str:
+    try:
+        content = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise malformed("choices[0].message.content") from exc
+    if content is None:
+        return ""
+    if not isinstance(content, str):
+        raise malformed("choices[0].message.content is not text")
+    return content
 
 
 class SimulatedLLM:

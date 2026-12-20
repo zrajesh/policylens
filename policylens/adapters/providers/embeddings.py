@@ -2,6 +2,7 @@
 
 import hashlib
 import math
+from typing import Any
 
 import httpx
 
@@ -20,11 +21,13 @@ class OpenAIEmbedder:
         api_key: str,
         model: str,
         base_url: str,
+        dim: int,
         retry: Retry,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._api_key = api_key
         self._model = model
+        self._dim = dim
         self._url = f"{base_url.rstrip('/')}/embeddings"
         self._retry = retry
         self._transport = transport
@@ -46,13 +49,23 @@ class OpenAIEmbedder:
                         headers={"Authorization": f"Bearer {self._api_key}"},
                     )
                     data = json_body(check_status(response))
-                    try:
-                        items = sorted(data["data"], key=lambda item: item["index"])
-                        return [[float(x) for x in item["embedding"]] for item in items]
-                    except (KeyError, TypeError, ValueError) as exc:
-                        raise malformed("data[].embedding") from exc
+                    return self._vectors(data, len(batch))
 
                 vectors.extend(await self._retry.call("embeddings.embed", attempt))
+        return vectors
+
+    def _vectors(self, data: Any, expected: int) -> list[list[float]]:
+        """One finite vector of the configured size per input, in input order, or a malformed error."""
+        try:
+            items = sorted(data["data"], key=lambda item: int(item["index"]))
+            vectors = [[float(x) for x in item["embedding"]] for item in items]
+            indexes = [int(item["index"]) for item in items]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise malformed("data[].embedding") from exc
+        if indexes != list(range(expected)):
+            raise malformed(f"expected {expected} embeddings in order")
+        if any(len(v) != self._dim or not all(math.isfinite(x) for x in v) for v in vectors):
+            raise malformed(f"embeddings must have {self._dim} finite values")
         return vectors
 
 

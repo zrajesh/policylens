@@ -11,9 +11,17 @@ class RetryPolicy:
     retries: int = 3
     base_delay_s: float = 0.1
     max_delay_s: float = 1.0
+    # Budget for the whole call, attempts and waits included. None: only each attempt is bounded.
+    deadline_s: float | None = None
 
     def __post_init__(self) -> None:
-        if self.timeout_s <= 0 or self.retries < 0 or self.base_delay_s <= 0 or self.max_delay_s < self.base_delay_s:
+        if (
+            self.timeout_s <= 0
+            or self.retries < 0
+            or self.base_delay_s <= 0
+            or self.max_delay_s < self.base_delay_s
+            or (self.deadline_s is not None and self.deadline_s <= 0)
+        ):
             raise ValueError(f"invalid retry policy: {self}")
 
     def ceiling(self, retry_number: int) -> float:

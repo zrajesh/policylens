@@ -206,7 +206,9 @@ def test_every_adapter_has_a_bounded_timeout_and_three_retries(monkeypatch: pyte
 
 OK_BODIES: dict[str, Callable[[httpx.Request], httpx.Response]] = {
     "llm": lambda r: httpx.Response(200, json={"choices": [{"message": {"content": "Answer"}}]}),
-    "embeddings": lambda r: httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.1, 0.2]}]}),
+    "embeddings": lambda r: httpx.Response(
+        200, json={"data": [{"index": 0, "embedding": [0.1] * Settings().embed_dim}]}
+    ),
     "reranker": lambda r: httpx.Response(200, json={"results": [{"index": 0, "relevance_score": 0.9}]}),
     "email": lambda r: httpx.Response(200, json={"id": "email-1"}),
     "malware": lambda r: httpx.Response(200, json={"CleanResult": True, "FoundViruses": None}),

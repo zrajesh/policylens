@@ -2,10 +2,12 @@
 
 import uuid
 
+from policylens.domain.errors import UpstreamUnavailable
 from policylens.domain.models import Answer, ChunkedDocument, IndexResult, SearchResult
 from policylens.domain.ports import LLM, Chunker, Embedder, VectorStore
 
 SYSTEM_PROMPT = "You answer questions using only the provided context."
+FALLBACK_ANSWER = "I can't answer that right now. Please try again in a moment."
 
 
 def chunk_id(source_id: str, index: int) -> str:
@@ -60,3 +62,16 @@ class RagService:
     async def answer(self, question: str, found: SearchResult) -> Answer:
         text = await self._llm.complete(build_messages(question, found.contexts), max_tokens=1024, temperature=0.2)
         return Answer(answer=text, sources=found.sources, num_contexts=len(found.contexts))
+
+    async def ask(self, question: str, top_k: int) -> Answer:
+        """Search, then answer. If a provider is down or too slow, reply with the fallback instead of failing."""
+        try:
+            found = await self.search(question, top_k)
+        except UpstreamUnavailable:
+            return Answer(answer=FALLBACK_ANSWER, sources=[], num_contexts=0, degraded=True)
+        try:
+            return await self.answer(question, found)
+        except UpstreamUnavailable:
+            return Answer(
+                answer=FALLBACK_ANSWER, sources=found.sources, num_contexts=len(found.contexts), degraded=True
+            )

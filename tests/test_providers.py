@@ -118,9 +118,10 @@ def test_naming_a_provider_without_its_key_fails_fast(clean_env: pytest.MonkeyPa
         build_providers(Settings())
 
 
-def test_a_provider_needing_two_keys_stays_simulated_with_one(clean_env: pytest.MonkeyPatch) -> None:
+def test_a_provider_with_only_some_of_its_keys_fails_fast(clean_env: pytest.MonkeyPatch) -> None:
     clean_env.setenv("GOOGLE_CLIENT_ID", "client-id")
-    assert resolve("oauth", Settings()) == "simulator"
+    with pytest.raises(ConfigError, match="oauth has only some of its keys set; also set GOOGLE_CLIENT_SECRET"):
+        resolve("oauth", Settings())
     clean_env.setenv("GOOGLE_CLIENT_SECRET", "client-secret")
     assert resolve("oauth", Settings()) == "google"
 
@@ -159,6 +160,9 @@ def test_keys_never_appear_in_settings_repr(clean_env: pytest.MonkeyPatch) -> No
 # LLM ---------------------------------------------------------------------------------------------------
 
 
+SSE = {"content-type": "text/event-stream"}
+
+
 def sse(*chunks: str) -> bytes:
     lines = [f"data: {json.dumps({'choices': [{'delta': {'content': c}}]})}\n\n" for c in chunks]
     return ("".join(lines) + "data: [DONE]\n\n").encode()
@@ -172,7 +176,7 @@ async def test_llm_stream_yields_pieces_and_retries_until_it_starts() -> None:
         assert json.loads(request.content)["stream"] is True
         if calls["n"] == 1:
             return httpx.Response(503)
-        return httpx.Response(200, content=sse("Room ", "rent ", "", "is capped."))
+        return httpx.Response(200, content=sse("Room ", "rent ", "", "is capped."), headers=SSE)
 
     llm = OpenAICompatibleLLM("k", "m", "http://llm.test/v1", fast_retry(), mock(handler))
     assert [p async for p in llm.stream([{"role": "user", "content": "rent?"}])] == ["Room ", "rent ", "is capped."]
@@ -181,7 +185,11 @@ async def test_llm_stream_yields_pieces_and_retries_until_it_starts() -> None:
 
 async def test_llm_stream_with_a_garbled_chunk_fails() -> None:
     llm = OpenAICompatibleLLM(
-        "k", "m", "http://llm.test/v1", fast_retry(), mock(lambda r: httpx.Response(200, content=b"data: {oops\n\n"))
+        "k",
+        "m",
+        "http://llm.test/v1",
+        fast_retry(),
+        mock(lambda r: httpx.Response(200, content=b"data: {oops\n\n", headers=SSE)),
     )
     with pytest.raises(UpstreamUnavailable, match="unexpected chunk"):
         _ = [p async for p in llm.stream([{"role": "user", "content": "x"}])]
@@ -294,12 +302,22 @@ async def test_simulated_storage_round_trip_and_idempotent_delete(tmp_path: Path
     assert sorted(p.name for p in (tmp_path / "storage" / "bucket" / "users" / "u1").iterdir()) == []
 
 
-def test_simulated_presigned_links_are_signed_and_bounded(tmp_path: Path) -> None:
-    store = SimulatedStorage(tmp_path, "bucket", "http://localhost:8000/sim", b"secret", fast_retry())
-    url = store.presign_put("users/u1/a.pdf", "application/pdf", 600)
-    assert url.startswith("http://localhost:8000/sim/users/u1/a.pdf?")
-    assert f"sig={store.signature('PUT', 'users/u1/a.pdf', 600)}" in url
-    assert store.signature("GET", "users/u1/a.pdf", 600) not in url
+def test_simulated_presigned_links_are_signed_expire_and_bind_the_content_type(tmp_path: Path) -> None:
+    now = {"t": 1_000_000.0}
+    store = SimulatedStorage(
+        tmp_path, "bucket", "http://localhost:8000/sim", b"secret", fast_retry(), clock=lambda: now["t"]
+    )
+    url = httpx.URL(store.presign_put("users/u1/a.pdf", "application/pdf", 600))
+    assert str(url).startswith("http://localhost:8000/sim/users/u1/a.pdf?")
+    expires, sig = int(url.params["expires"]), url.params["sig"]
+    assert expires == 1_000_600
+    assert store.check_link("PUT", "users/u1/a.pdf", expires, sig, "application/pdf")
+    assert not store.check_link("PUT", "users/u1/a.pdf", expires, sig, "text/html")
+    assert not store.check_link("GET", "users/u1/a.pdf", expires, sig, "application/pdf")
+    assert not store.check_link("PUT", "users/u2/a.pdf", expires, sig, "application/pdf")
+    assert not store.check_link("PUT", "users/u1/a.pdf", expires + 1, sig, "application/pdf")
+    now["t"] += 601
+    assert not store.check_link("PUT", "users/u1/a.pdf", expires, sig, "application/pdf")
     with pytest.raises(InvalidInput):
         store.presign_get("users/u1/a.pdf", 8 * 24 * 3600)
 
@@ -403,3 +421,203 @@ async def test_simulated_oauth_rejects_codes_it_did_not_issue(code: str) -> None
 def test_simulated_oauth_redirects_straight_back_with_the_state() -> None:
     url = httpx.URL(SimulatedOAuth(fast_retry()).authorization_url("st-1", "ch", "http://localhost/cb?next=home"))
     assert url.params["state"] == "st-1" and url.params["next"] == "home" and url.params["code"].startswith("sim.")
+
+
+# Fixes from the first evaluation ------------------------------------------------------------------
+
+
+async def test_the_request_path_budget_covers_the_whole_call() -> None:
+    import asyncio
+
+    async def hang(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(10)
+        return httpx.Response(200)
+
+    retry = Retry(RetryPolicy(timeout_s=0.3, retries=3, base_delay_s=0.05, max_delay_s=0.1, deadline_s=0.5))
+    llm = OpenAICompatibleLLM("k", "m", "http://llm.test/v1", retry, mock(hang))
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    with pytest.raises(UpstreamUnavailable):
+        await llm.complete([{"role": "user", "content": "x"}])
+    assert loop.time() - start < 0.7
+
+
+def test_registry_request_path_policy_fits_in_two_seconds() -> None:
+    from policylens.adapters.registry import REQUEST_PATH
+
+    assert REQUEST_PATH.deadline_s is not None and REQUEST_PATH.deadline_s <= 2.0
+    assert REQUEST_PATH.timeout_s <= REQUEST_PATH.deadline_s
+
+
+async def test_a_slow_but_healthy_llm_streams_past_two_seconds() -> None:
+    import asyncio
+
+    class Slow(httpx.AsyncByteStream):
+        async def __aiter__(self):  # type: ignore[no-untyped-def]
+            for piece in ("Room ", "rent ", "is capped."):
+                await asyncio.sleep(0.2)
+                yield sse(piece).removesuffix(b"data: [DONE]\n\n")
+            yield b"data: [DONE]\n\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=Slow(), headers=SSE)
+
+    # Whole answer takes 0.6 s, longer than the 0.5 s call budget, but it starts at once.
+    retry = Retry(RetryPolicy(timeout_s=0.3, retries=3, base_delay_s=0.05, max_delay_s=0.1, deadline_s=0.5))
+    llm = OpenAICompatibleLLM("k", "m", "http://llm.test/v1", retry, mock(handler))
+    assert await llm.complete([{"role": "user", "content": "x"}]) == "Room rent is capped."
+
+
+async def test_a_stream_that_trickles_forever_is_cut_at_the_generation_limit() -> None:
+    import asyncio
+
+    class Trickle(httpx.AsyncByteStream):
+        async def __aiter__(self):  # type: ignore[no-untyped-def]
+            while True:
+                await asyncio.sleep(0.05)
+                yield sse("x").removesuffix(b"data: [DONE]\n\n")
+
+    llm = OpenAICompatibleLLM(
+        "k",
+        "m",
+        "http://llm.test/v1",
+        fast_retry(),
+        mock(lambda r: httpx.Response(200, stream=Trickle(), headers=SSE)),
+        generation_s=0.3,
+    )
+    with pytest.raises(UpstreamUnavailable, match="interrupted"):
+        await llm.complete([{"role": "user", "content": "x"}])
+
+
+@pytest.mark.parametrize("status", [501, 505, 529])
+async def test_every_5xx_is_retried(status: int) -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(status)
+
+    with pytest.raises(UpstreamUnavailable):
+        await CohereReranker("k", "m", fast_retry(), mock(handler)).rerank("q", ["a"], 1)
+    assert calls["n"] == 4
+
+
+async def test_retry_after_is_honoured_up_to_the_backoff_cap() -> None:
+    sleep = NoSleep()
+    responses = iter(
+        [httpx.Response(429, headers={"retry-after": "0.3"}), httpx.Response(429, headers={"retry-after": "99"})]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return next(responses, httpx.Response(200, json={"results": [{"index": 0, "relevance_score": 1}]}))
+
+    retry = Retry(RetryPolicy(timeout_s=1.0, base_delay_s=0.01, max_delay_s=0.5), sleep=sleep, rng=random.Random(1))
+    await CohereReranker("k", "m", retry, mock(handler)).rerank("q", ["a"], 1)
+    assert sleep.delays[0] >= 0.3 and sleep.delays[1] == 0.5
+
+
+async def test_a_corrupt_compressed_body_is_an_upstream_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not gzip", headers={"content-encoding": "gzip"})
+
+    with pytest.raises(UpstreamUnavailable):
+        await CohereReranker("k", "m", fast_retry(), mock(handler)).rerank("q", ["a"], 1)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [{"index": 0, "embedding": [0.1, 0.2]}],
+        [
+            {"index": 0, "embedding": [0.1, 0.2]},
+            {"index": 1, "embedding": [0.1, 0.2]},
+            {"index": 2, "embedding": [0.1]},
+        ],
+        [
+            {"index": 0, "embedding": [0.1, float("nan")]},
+            {"index": 1, "embedding": [0.1, 0.2]},
+            {"index": 2, "embedding": [0.3, 0.2]},
+        ],
+    ],
+)
+async def test_embeddings_must_match_inputs_dimension_and_be_finite(data: list[dict[str, Any]]) -> None:
+    from policylens.adapters.providers.embeddings import OpenAIEmbedder
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps({"data": data}).encode())
+
+    embedder = OpenAIEmbedder("k", "m", "http://e.test/v1", 2, fast_retry(), mock(handler))
+    with pytest.raises(UpstreamUnavailable):
+        await embedder.embed(["a", "b", "c"])
+
+
+async def test_rerank_rejects_repeated_indexes() -> None:
+    body = {"results": [{"index": 0, "relevance_score": 1}, {"index": 0, "relevance_score": 0.5}]}
+    reranker = CohereReranker("k", "m", fast_retry(), mock(lambda r: httpx.Response(200, json=body)))
+    with pytest.raises(UpstreamUnavailable):
+        await reranker.rerank("q", ["a", "b"], 2)
+
+
+async def test_llm_content_that_is_not_text_is_rejected() -> None:
+    body = {"choices": [{"message": {"content": {"a": 1}}}]}
+    llm = OpenAICompatibleLLM(
+        "k", "m", "http://llm.test/v1", fast_retry(), mock(lambda r: httpx.Response(200, json=body))
+    )
+    with pytest.raises(UpstreamUnavailable):
+        await llm.complete([{"role": "user", "content": "x"}])
+
+
+@pytest.mark.parametrize("env", ["Production", "prod", "staging", "PRODUCTION "])
+def test_simulators_are_refused_outside_development_and_test(clean_env: pytest.MonkeyPatch, env: str) -> None:
+    clean_env.setenv("APP_ENV", env)
+    with pytest.raises(ConfigError, match="Simulators are not allowed"):
+        build_providers(Settings())
+
+
+def test_app_env_must_be_a_known_value(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("APP_ENV", "prod")
+    with pytest.raises(ConfigError, match="APP_ENV must be one of"):
+        Settings().validate()
+    clean_env.setenv("APP_ENV", " Development ")
+    Settings().validate()
+    assert Settings().environment == "development"
+
+
+def test_the_container_image_fails_closed() -> None:
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text()
+    assert "ENV APP_ENV=production" in dockerfile
+
+
+async def test_ask_falls_back_when_a_provider_is_down() -> None:
+    from policylens.services.rag import FALLBACK_ANSWER, RagService
+    from tests.fakes import FakeChunker, FakeEmbedder, FakeLLM, FakeStore
+
+    class DownLLM(FakeLLM):
+        async def complete(
+            self, messages: list[dict[str, str]], max_tokens: int = 1024, temperature: float = 0.2
+        ) -> str:
+            raise UpstreamUnavailable("llm.stream is unavailable (timed out)")
+
+    class DownEmbedder(FakeEmbedder):
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            raise UpstreamUnavailable("embeddings.embed is unavailable (timed out)")
+
+    store = FakeStore([{"text": "Room rent 1%", "source": "a.pdf"}])
+    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, DownLLM()).ask("rent?", 3)
+    assert (answer.answer, answer.degraded, answer.sources) == (FALLBACK_ANSWER, True, ["a.pdf"])
+    answer = await RagService(FakeChunker([]), DownEmbedder(), store, FakeLLM()).ask("rent?", 3)
+    assert (answer.answer, answer.degraded, answer.sources) == (FALLBACK_ANSWER, True, [])
+    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, FakeLLM("Yes")).ask("rent?", 3)
+    assert (answer.answer, answer.degraded) == ("Yes", False)
+
+
+async def test_workflow_failures_are_not_retried_by_inngest() -> None:
+    import inngest
+
+    from policylens.workflows import _once
+
+    async def down() -> None:
+        raise UpstreamUnavailable("parser.upload is unavailable (timed out)")
+
+    with pytest.raises(inngest.NonRetriableError, match="parser.upload"):
+        await _once(down)

@@ -46,6 +46,8 @@ class CohereReranker:
                     raise malformed("results[]") from exc
                 if any(not 0 <= r.index < len(documents) for r in ranked):
                     raise malformed("results[].index out of range")
+                if len({r.index for r in ranked}) != len(ranked):
+                    raise malformed("results[].index repeated")
                 return ranked
 
             return await self._retry.call("reranker.rerank", attempt)

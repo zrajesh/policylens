@@ -5,8 +5,11 @@ Status: accepted (feature 0.3)
 - **One registry decides.** `policylens/adapters/registry.py` builds every adapter from settings. For
   each capability `<CAPABILITY>_PROVIDER` is `auto` (the real provider when its keys are set, else the
   simulator), `simulator`, or the provider's name. Naming a provider without its keys, or an unknown
-  name, fails at startup. `APP_ENV=production` refuses any simulator, because a simulated malware
-  scanner or Google sign-in would be a hole, not a convenience.
+  name, or only some of a provider's keys, fails at startup. Simulators run only when `APP_ENV` is
+  `development` or `test` (matched case-insensitively); any other value refuses them, and an unknown
+  `APP_ENV` fails startup. The container image sets `APP_ENV=production`, so it fails closed; the local
+  Compose app profile sets `development`. A simulated malware scanner or Google sign-in in a deployed
+  environment would be a hole, not a convenience.
 - **Providers chosen** (all reversible, each behind a port in `domain/ports.py`):
   LLM and embeddings: an OpenAI-compatible API (OpenAI, or Azure OpenAI through `OPENAI_BASE_URL`; the
   PRD's zero-retention and region choice is made per deployment). Parser: LlamaParse, the first option
@@ -15,20 +18,29 @@ Status: accepted (feature 0.3)
   (the PRD names none; it is key-based like the others). OAuth: Google with PKCE, identity from the
   OpenID Connect userinfo endpoint over TLS.
 - **Timeouts and retries.** `adapters/resilience.py` wraps every call: each attempt is cut off at the
-  policy timeout, transient failures (timeouts, connection errors, 408, 425, 429, 5xx) get 3 retries
-  with exponential backoff and full jitter, anything else fails at once. Failures surface as
-  `UpstreamUnavailable` without keys or payloads. Request-path adapters (LLM, embeddings, reranker,
-  email, OAuth) use 2 s per attempt. Background adapters that move whole files (parser, storage,
-  malware scan) use 30 s per attempt; the parser also has a 300 s deadline for its whole job.
+  policy timeout and the whole call at the policy deadline; transient failures (timeouts, connection
+  errors, 408, 425, 429, every 5xx) get 3 retries with exponential backoff and full jitter, honouring
+  a numeric `Retry-After` up to the backoff cap; anything else (other 4xx, malformed or undecodable
+  responses) fails at once. Failures surface as `UpstreamUnavailable` without keys or payloads.
+  Request-path adapters (LLM, embeddings, reranker, email, OAuth) get 2 s for the whole call, retries
+  included, with up to 1.5 s per attempt. Background adapters that move whole files (parser, storage,
+  malware scan) get 30 s per attempt and 180 s per call; the parser's 300 s deadline covers its whole
+  job (upload, polling, result).
+- **No retries on top of retries.** Inngest steps turn a provider failure into `NonRetriableError`,
+  because the adapter already retried; otherwise Inngest's own retries multiply the calls.
+- **Fallback.** `RagService.ask` replies with a fixed "can't answer right now" message, marked
+  `degraded`, when search or the LLM fails, instead of failing the request.
   The acceptance criterion says "3 retries" and the PRD says "3 attempts"; we follow the acceptance
   criterion (1 call + 3 retries).
-- **Streaming.** `LLM.stream` retries until the response starts, then bounds each gap between chunks
-  by the same 2 s, so a long answer is not cut off but a stalled one is.
+- **Streaming.** Every LLM call streams (`complete()` collects the stream), so the 2 s budget bounds
+  the time until the answer starts, not the whole generation. After that each gap between chunks is
+  bounded by the attempt timeout and the whole answer by 60 s. A server that ignores `stream` and
+  sends one JSON body is read within the attempt.
 - **Email retries are idempotent.** Resend gets one `Idempotency-Key` for all attempts of a send.
 - **Simulators are deterministic**: hashed bag-of-words embeddings (similar text, similar vectors),
   an LLM that answers from the first context passage, pypdf text extraction as the parser, word-overlap
-  reranking, filesystem storage under `SIM_DIR` with HMAC-signed links for the local upload route
-  (added with direct upload, 1.9), an email outbox folder, EICAR detection, and an OAuth simulator that
+  reranking, filesystem storage under `SIM_DIR` with links signed by a per-process HMAC key over the
+  method, key, absolute expiry and content type (checked by the local upload route, 1.9), an email outbox folder, EICAR detection, and an OAuth simulator that
   skips consent and returns a synthetic account. The test suite clears every provider key
   (`tests/conftest.py`), so it always runs on simulators.
 - **Known gap:** moto does not verify S3 signatures, so a tampered presigned URL is only refused by
