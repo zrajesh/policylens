@@ -36,12 +36,12 @@
         "alembic upgrade head then downgrade base then upgrade head all succeed",
         "Integration tests run against a real Postgres, not SQLite"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Independent evaluator PASS at 8f7a7ec (2026-12-20): init.sh up from a clean clone and in an isolated namespace with smoke test ok, upgrade/downgrade/upgrade clean with no drift, 94 tests on real Postgres 16, 16 direct-SQL isolation attacks refused, CI green.",
       "attempts": 1,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "Run 2026-12-20: all three acceptance criteria held in every evaluation; 3 evaluations FAILed on per-user isolation in the schema: (1) child rows could reference another user's policy (fixed with composite FKs), (2) UPDATEs could move messages/conversations across users (fixed with immutable-owner triggers), (3) policy_fields.policy_id and sessions/auth_tokens/oauth_accounts/consents user_id were still mutable, and feedback/policy_fields lacked updated_at (fixed in f4f0e4a with tests, CI green). Needs a fresh evaluation at f4f0e4a or later. Known minor: without Docker, object storage is moto, not MinIO (ADR 0003); Compose path untested here (no Docker)."
+      "notes": "Run 2026-12-20: all three acceptance criteria held in every evaluation; 3 evaluations FAILed on per-user isolation in the schema: (1) child rows could reference another user's policy (fixed with composite FKs), (2) UPDATEs could move messages/conversations across users (fixed with immutable-owner triggers), (3) policy_fields.policy_id and sessions/auth_tokens/oauth_accounts/consents user_id were still mutable, and feedback/policy_fields lacked updated_at (fixed in f4f0e4a with tests, CI green). Needs a fresh evaluation at f4f0e4a or later. Known minor: without Docker, object storage is moto, not MinIO (ADR 0003); Compose path untested here (no Docker). Evaluator minors (2026-12-20 23:20): PG_PORT ignored on the Docker Compose path; only Postgres can move ports; health returns 200 when degraded."
     },
     {
       "id": "0.3",
