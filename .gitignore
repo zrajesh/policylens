@@ -41,3 +41,9 @@ qdrant_storage/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Frontend
+node_modules/
+frontend/test-results/
+frontend/playwright-report/
+frontend/e2e/__screenshots__/actual/

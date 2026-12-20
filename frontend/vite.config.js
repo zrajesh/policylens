@@ -8,4 +8,7 @@ export default defineConfig({
       '/api': process.env.API_URL || 'http://localhost:8000',
     },
   },
+  test: {
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
+  },
 })
