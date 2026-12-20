@@ -6,7 +6,7 @@
       "id": "0.1",
       "phase": 0,
       "title": "Backend restructure",
-      "description": "Move the backend into a layered package (api \u2192 services \u2192 repositories \u2192 adapters) with settings from environment, /api/v1 prefix, structured JSON logs with request IDs and one error envelope. Existing ingest and query behaviour keeps working.",
+      "description": "Move the backend into a layered package (api → services → repositories → adapters) with settings from environment, /api/v1 prefix, structured JSON logs with request IDs and one error envelope. Existing ingest and query behaviour keeps working.",
       "risk": "medium",
       "depends_on": [],
       "acceptance": [
@@ -15,12 +15,12 @@
         "An unhandled error returns the standard error envelope with no stack trace",
         "pytest, ruff (at error) and mypy/pyright pass"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Independent evaluator PASS (2026-12-20, b3ab351): health 200 with dependency status, X-Request-ID on every response and JSON log line, one envelope with no stack trace for 404/405/422/500/502, pytest/ruff/mypy strict clean, CI green.",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "Passed on the third evaluation this run. Open minors: production INNGEST_API_BASE default points at the dev server and run-status calls send no auth; malformed numeric settings aren't validated; no request body cap before multipart spooling; /api/inngest uses the SDK's error format; upload_dir resolves against the working directory."
     },
     {
       "id": "0.2",
