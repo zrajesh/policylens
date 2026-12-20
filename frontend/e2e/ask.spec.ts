@@ -33,6 +33,7 @@ test('ask a question and see the answer, then recover from a server error', asyn
 test('skip link moves focus to the main content', async ({ page, isMobile }) => {
   test.skip(isMobile, 'keyboard skip link is a desktop interaction')
   await page.goto('/')
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   await page.keyboard.press('Tab')
   const skip = page.getByRole('link', { name: 'Skip to content' })
   await expect(skip).toBeFocused()
