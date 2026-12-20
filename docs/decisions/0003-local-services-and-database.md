@@ -28,6 +28,9 @@ Status: accepted (feature 0.2)
   same policy. `messages` carry no `user_id`, so a trigger (`feedback_owner_check`) rejects feedback
   from anyone but the conversation's owner. Deleting a policy unlinks conversations
   (`SET NULL (policy_id)`), and deleting a document unlinks the summary fields that cite it.
+  Ownership links are immutable after insert (trigger `forbid_owner_change`): a policy, document,
+  conversation, bill check or feedback row never changes owner, and a message never moves to another
+  conversation, so no UPDATE can carry dependent rows across users.
 - **Consents:** at most one live (not revoked) grant per user, kind and version; kind and version
   must not be empty.
 - **CHECK constraints only where the PRD fixes the values:** document kinds and statuses, token

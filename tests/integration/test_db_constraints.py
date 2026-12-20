@@ -293,3 +293,38 @@ async def test_append_only_tables_generate_their_ids(session: AsyncSession) -> N
     session.add(entry)
     await session.flush()
     assert entry.id > 0
+
+
+async def test_ownership_links_cannot_be_moved_by_update(session: AsyncSession) -> None:
+    """Re-parenting a row could carry dependants (such as feedback) to another user."""
+    alice = await _user(session, "alice@example.test")
+    bob = await _user(session, "bob@example.test")
+    alices_policy = await _policy(session, alice)
+    doc = await _document(session, alices_policy)
+    bobs_policy = await _policy(session, bob)
+    alices_convo = Conversation(user_id=alice.id)
+    bobs_convo = Conversation(user_id=bob.id)
+    session.add_all([alices_convo, bobs_convo])
+    await session.flush()
+    msg = Message(conversation_id=alices_convo.id, role="assistant", content="Covered.")
+    session.add(msg)
+    await session.flush()
+    fb = Feedback(message_id=msg.id, user_id=alice.id, rating=1)
+    session.add(fb)
+    await session.flush()
+
+    moves = [
+        update(Message).where(Message.id == msg.id).values(conversation_id=bobs_convo.id),
+        update(Conversation).where(Conversation.id == alices_convo.id).values(user_id=bob.id),
+        update(Policy).where(Policy.id == bobs_policy.id).values(user_id=alice.id),
+        update(Document).where(Document.id == doc.id).values(policy_id=bobs_policy.id, user_id=bob.id),
+        update(Feedback).where(Feedback.id == fb.id).values(user_id=bob.id),
+    ]
+    for statement in moves:
+        with pytest.raises(DBAPIError, match="cannot be changed|must own"):
+            async with session.begin_nested():
+                await session.execute(statement)
+
+    # Other columns stay editable.
+    await session.execute(update(Conversation).where(Conversation.id == alices_convo.id).values(title="Room rent"))
+    await session.execute(update(Feedback).where(Feedback.id == fb.id).values(rating=-1))
