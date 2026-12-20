@@ -1,0 +1,31 @@
+name: Build status notice
+
+on:
+  push:
+    branches: [main]
+    paths: [PROGRESS.md]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Open an issue when the build finishes or needs the owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(grep -m1 -E '^Status: ' PROGRESS.md | sed 's/^Status: //')"
+          case "$status" in
+            DONE) title="Build complete" ; body="@${{ github.repository_owner }} The build is complete and every check passed. The final report is in PROGRESS.md." ;;
+            WAITING) title="Build needs your input" ; body="@${{ github.repository_owner }} The build is waiting for you. See the Blockers section of PROGRESS.md." ;;
+            *) echo "Status is '$status'; nothing to send." ; exit 0 ;;
+          esac
+          existing="$(gh issue list --state open --search "in:title \"$title\"" --json number --jq 'length')"
+          if [ "$existing" = "0" ]; then
+            gh issue create --title "$title" --body "$body"
+          fi
