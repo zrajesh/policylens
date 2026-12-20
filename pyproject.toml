@@ -10,12 +10,12 @@ requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    "botocore>=1.45.5",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "inngest>=0.5.20",
     "llama-index-core>=0.14.26",
-    "llama-index-readers-file>=0.8.0",
-    "openai>=3.68.0",
+    "pypdf>=6.21.4",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.34",
     "qdrant-client>=1.20.1",
@@ -48,7 +48,7 @@ select = ["E", "F", "I", "B", "UP", "S", "C90"]
 ignore = []
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S106"]  # assert, and synthetic token values
+"tests/**" = ["S101", "S106", "S311"]  # assert, synthetic token values, seeded jitter
 
 [tool.mypy]
 python_version = "3.13"

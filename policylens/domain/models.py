@@ -26,3 +26,26 @@ class Answer(BaseModel):
 class RunState(BaseModel):
     status: str
     output: object = None
+
+
+class ParsedDocument(BaseModel):
+    """Text of a document, one entry per page, in reading order."""
+
+    pages: list[str]
+
+
+class Ranked(BaseModel):
+    index: int
+    score: float
+
+
+class ScanResult(BaseModel):
+    clean: bool
+    signature: str | None = None
+
+
+class OAuthIdentity(BaseModel):
+    subject: str
+    email: str
+    email_verified: bool
+    name: str | None = None

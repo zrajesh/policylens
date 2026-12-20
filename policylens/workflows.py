@@ -6,13 +6,12 @@ from collections.abc import Callable
 from typing import Any
 
 import inngest
-from inngest.experimental import ai
 
 from policylens.core.settings import Settings
 from policylens.domain.models import Answer, ChunkedDocument, IndexResult, SearchResult
 from policylens.services.ingest import INGEST_EVENT
 from policylens.services.query import QUERY_EVENT
-from policylens.services.rag import RagService, build_messages, extract_answer
+from policylens.services.rag import RagService
 
 
 def build_inngest_client(settings: Settings) -> inngest.Inngest:
@@ -28,9 +27,7 @@ def build_inngest_client(settings: Settings) -> inngest.Inngest:
     )
 
 
-def build_functions(
-    client: inngest.Inngest, rag: Callable[[], RagService], settings: Settings
-) -> list[inngest.Function[Any]]:
+def build_functions(client: inngest.Inngest, rag: Callable[[], RagService]) -> list[inngest.Function[Any]]:
     @client.create_function(
         fn_id="RAG: Ingest PDF",
         trigger=inngest.TriggerEvent(event=INGEST_EVENT),
@@ -51,13 +48,7 @@ def build_functions(
         question = str(data["question"])
         top_k = int(data.get("top_k", 5))
         found = await ctx.step.run("embed-and-search", lambda: rag().search(question, top_k), output_type=SearchResult)
-        adapter = ai.openai.Adapter(auth_key=settings.openai_api_key, model=settings.llm_model)
-        completion = await ctx.step.ai.infer(
-            "llm-answer",
-            adapter=adapter,
-            body={"max_tokens": 1024, "temperature": 0.2, "messages": build_messages(question, found.contexts)},
-        )
-        answer = Answer(answer=extract_answer(completion), sources=found.sources, num_contexts=len(found.contexts))
+        answer = await ctx.step.run("llm-answer", lambda: rag().answer(question, found), output_type=Answer)
         return answer.model_dump()
 
     return [ingest_pdf, query_pdf]

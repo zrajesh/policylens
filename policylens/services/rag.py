@@ -1,10 +1,9 @@
 """Retrieval-augmented answering: chunk, embed and index documents; search and build the answer prompt."""
 
 import uuid
-from typing import Any
 
-from policylens.domain.models import ChunkedDocument, IndexResult, SearchResult
-from policylens.domain.ports import Chunker, Embedder, VectorStore
+from policylens.domain.models import Answer, ChunkedDocument, IndexResult, SearchResult
+from policylens.domain.ports import LLM, Chunker, Embedder, VectorStore
 
 SYSTEM_PROMPT = "You answer questions using only the provided context."
 
@@ -25,38 +24,30 @@ def build_messages(question: str, contexts: list[str]) -> list[dict[str, str]]:
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
-def extract_answer(completion: dict[str, Any]) -> str:
-    choices = completion.get("choices") or []
-    if not choices:
-        return ""
-    message = choices[0].get("message") or {}
-    content = message.get("content") or ""
-    return str(content).strip()
-
-
 class RagService:
-    def __init__(self, chunker: Chunker, embedder: Embedder, store: VectorStore) -> None:
+    def __init__(self, chunker: Chunker, embedder: Embedder, store: VectorStore, llm: LLM) -> None:
         self._chunker = chunker
         self._embedder = embedder
         self._store = store
+        self._llm = llm
 
-    def load(self, pdf_path: str, source_id: str) -> ChunkedDocument:
-        return ChunkedDocument(chunks=self._chunker.chunk(pdf_path), source_id=source_id)
+    async def load(self, pdf_path: str, source_id: str) -> ChunkedDocument:
+        return ChunkedDocument(chunks=await self._chunker.chunk(pdf_path), source_id=source_id)
 
-    def index(self, doc: ChunkedDocument) -> IndexResult:
+    async def index(self, doc: ChunkedDocument) -> IndexResult:
         if not doc.chunks:
             return IndexResult(ingested=0)
-        vectors = self._embedder.embed(doc.chunks)
+        vectors = await self._embedder.embed(doc.chunks)
         ids = [chunk_id(doc.source_id, i) for i in range(len(doc.chunks))]
         payloads = [{"source": doc.source_id, "text": text} for text in doc.chunks]
-        self._store.upsert(ids, vectors, payloads)
+        await self._store.upsert(ids, vectors, payloads)
         return IndexResult(ingested=len(doc.chunks))
 
-    def search(self, question: str, top_k: int) -> SearchResult:
-        vector = self._embedder.embed([question])[0]
+    async def search(self, question: str, top_k: int) -> SearchResult:
+        vector = (await self._embedder.embed([question]))[0]
         contexts: list[str] = []
         sources: list[str] = []
-        for payload in self._store.search(vector, top_k):
+        for payload in await self._store.search(vector, top_k):
             text = payload.get("text") or ""
             if not text:
                 continue
@@ -65,3 +56,7 @@ class RagService:
             if source and source not in sources:
                 sources.append(source)
         return SearchResult(contexts=contexts, sources=sources)
+
+    async def answer(self, question: str, found: SearchResult) -> Answer:
+        text = await self._llm.complete(build_messages(question, found.contexts), max_tokens=1024, temperature=0.2)
+        return Answer(answer=text, sources=found.sources, num_contexts=len(found.contexts))

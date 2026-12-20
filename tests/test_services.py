@@ -5,12 +5,12 @@ from pathlib import Path
 import pytest
 
 from policylens.domain.errors import InvalidInput, PayloadTooLarge, UpstreamUnavailable
-from policylens.domain.models import ChunkedDocument, RunState
+from policylens.domain.models import Answer, ChunkedDocument, RunState, SearchResult
 from policylens.repositories.uploads import LocalUploadStore
 from policylens.services.ingest import INGEST_EVENT, IngestService, safe_source_id
 from policylens.services.query import QUERY_EVENT, QueryService
-from policylens.services.rag import RagService, build_messages, chunk_id, extract_answer
-from tests.fakes import FakeChunker, FakeEmbedder, FakeQueue, FakeStore, files_in, stream
+from policylens.services.rag import RagService, build_messages, chunk_id
+from tests.fakes import FakeChunker, FakeEmbedder, FakeLLM, FakeQueue, FakeStore, files_in, stream
 
 PDF = b"%PDF-1.7 synthetic"
 
@@ -91,10 +91,10 @@ async def test_run_state_returns_queue_state() -> None:
     assert state == RunState(status="Completed", output={"answer": "yes"})
 
 
-def test_rag_index_embeds_and_upserts_with_stable_ids() -> None:
+async def test_rag_index_embeds_and_upserts_with_stable_ids() -> None:
     embedder, store = FakeEmbedder(), FakeStore()
-    rag = RagService(FakeChunker([]), embedder, store)
-    result = rag.index(ChunkedDocument(chunks=["one", "three"], source_id="p.pdf"))
+    rag = RagService(FakeChunker([]), embedder, store, FakeLLM())
+    result = await rag.index(ChunkedDocument(chunks=["one", "three"], source_id="p.pdf"))
     assert result.ingested == 2
     [(ids, vectors, payloads)] = store.upserts
     assert ids == [chunk_id("p.pdf", 0), chunk_id("p.pdf", 1)]
@@ -103,18 +103,21 @@ def test_rag_index_embeds_and_upserts_with_stable_ids() -> None:
     assert payloads == [{"source": "p.pdf", "text": "one"}, {"source": "p.pdf", "text": "three"}]
 
 
-def test_rag_index_of_empty_document_does_nothing() -> None:
+async def test_rag_index_of_empty_document_does_nothing() -> None:
     embedder, store = FakeEmbedder(), FakeStore()
-    assert RagService(FakeChunker([]), embedder, store).index(ChunkedDocument(chunks=[], source_id="e")).ingested == 0
+    result = await RagService(FakeChunker([]), embedder, store, FakeLLM()).index(
+        ChunkedDocument(chunks=[], source_id="e")
+    )
+    assert result.ingested == 0
     assert embedder.calls == [] and store.upserts == []
 
 
-def test_rag_load_uses_chunker() -> None:
-    doc = RagService(FakeChunker(["a", "b"]), FakeEmbedder(), FakeStore()).load("/x.pdf", "x.pdf")
+async def test_rag_load_uses_chunker() -> None:
+    doc = await RagService(FakeChunker(["a", "b"]), FakeEmbedder(), FakeStore(), FakeLLM()).load("/x.pdf", "x.pdf")
     assert doc == ChunkedDocument(chunks=["a", "b"], source_id="x.pdf")
 
 
-def test_rag_search_skips_empty_text_and_dedupes_sources() -> None:
+async def test_rag_search_skips_empty_text_and_dedupes_sources() -> None:
     store = FakeStore(
         [
             {"text": "Cataract: 40,000 per eye", "source": "a.pdf"},
@@ -124,7 +127,7 @@ def test_rag_search_skips_empty_text_and_dedupes_sources() -> None:
             {"source": "d.pdf"},
         ]
     )
-    found = RagService(FakeChunker([]), FakeEmbedder(), store).search("cataract?", 5)
+    found = await RagService(FakeChunker([]), FakeEmbedder(), store, FakeLLM()).search("cataract?", 5)
     assert found.contexts == ["Cataract: 40,000 per eye", "Room rent 1%", "Waiting period 2 years"]
     assert found.sources == ["a.pdf", "c.pdf"]
     assert store.searches[0][1] == 5
@@ -138,14 +141,10 @@ def test_build_messages_puts_context_and_question_in_prompt() -> None:
     assert "Question: Is it covered?" in user["content"]
 
 
-@pytest.mark.parametrize(
-    ("completion", "expected"),
-    [
-        ({"choices": [{"message": {"content": "  Yes.  "}}]}, "Yes."),
-        ({"choices": []}, ""),
-        ({}, ""),
-        ({"choices": [{"message": {"content": None}}]}, ""),
-    ],
-)
-def test_extract_answer(completion: dict[str, object], expected: str) -> None:
-    assert extract_answer(completion) == expected
+async def test_rag_answer_asks_the_llm_with_the_found_context() -> None:
+    llm = FakeLLM("Covered after 2 years.")
+    found = SearchResult(contexts=["Waiting period 2 years"], sources=["c.pdf"])
+    answer = await RagService(FakeChunker([]), FakeEmbedder(), FakeStore(), llm).answer("Waiting period?", found)
+    assert answer == Answer(answer="Covered after 2 years.", sources=["c.pdf"], num_contexts=1)
+    [messages] = llm.calls
+    assert messages == build_messages("Waiting period?", ["Waiting period 2 years"])

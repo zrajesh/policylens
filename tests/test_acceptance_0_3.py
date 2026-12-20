@@ -17,9 +17,9 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+
 from policylens.adapters.registry import CAPABILITIES, PROVIDER_KEYS, Providers, build_providers
 from policylens.adapters.resilience import Retry, RetryPolicy
-
 from policylens.core.settings import Settings
 from policylens.domain.errors import UpstreamUnavailable
 

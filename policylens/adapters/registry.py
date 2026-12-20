@@ -1,0 +1,159 @@
+"""Chooses each provider adapter from configuration. The only place that decides real vs. simulator.
+
+For every capability, `<CAPABILITY>_PROVIDER` is "auto" (default: the real provider when its keys are
+set, otherwise the simulator), "simulator", or the real provider's name. Production refuses simulators.
+"""
+
+import hashlib
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+from policylens.adapters.providers.email import ResendEmail, SimulatedEmail
+from policylens.adapters.providers.embeddings import OpenAIEmbedder, SimulatedEmbedder
+from policylens.adapters.providers.llm import OpenAICompatibleLLM, SimulatedLLM
+from policylens.adapters.providers.malware import CloudmersiveScanner, SimulatedScanner
+from policylens.adapters.providers.oauth import GoogleOAuth, SimulatedOAuth
+from policylens.adapters.providers.parser import LlamaParseParser, SimulatedParser
+from policylens.adapters.providers.reranker import CohereReranker, SimulatedReranker
+from policylens.adapters.providers.storage import S3Storage, SimulatedStorage
+from policylens.adapters.resilience import Retry, RetryPolicy
+from policylens.core.settings import ConfigError, Settings
+from policylens.domain.ports import (
+    LLM,
+    EmailSender,
+    Embedder,
+    MalwareScanner,
+    OAuthProvider,
+    ObjectStorage,
+    Parser,
+    Reranker,
+)
+
+CAPABILITIES = ("llm", "embeddings", "parser", "reranker", "storage", "email", "malware", "oauth")
+
+# On the request path: at most 2 s per attempt (PRD section 12). Background jobs move whole files.
+REQUEST_PATH = RetryPolicy(timeout_s=2.0, retries=3, base_delay_s=0.1, max_delay_s=1.0)
+BACKGROUND = RetryPolicy(timeout_s=30.0, retries=3, base_delay_s=0.5, max_delay_s=8.0)
+
+
+@dataclass(frozen=True)
+class _Spec:
+    real: str
+    keys: tuple[tuple[str, str], ...]  # (env name, Settings attribute)
+    policy: RetryPolicy
+
+
+_SPECS: dict[str, _Spec] = {
+    "llm": _Spec("openai", (("OPENAI_API_KEY", "openai_api_key"),), REQUEST_PATH),
+    "embeddings": _Spec("openai", (("OPENAI_API_KEY", "openai_api_key"),), REQUEST_PATH),
+    "parser": _Spec("llamaparse", (("LLAMA_CLOUD_API_KEY", "llama_cloud_api_key"),), BACKGROUND),
+    "reranker": _Spec("cohere", (("COHERE_API_KEY", "cohere_api_key"),), REQUEST_PATH),
+    "storage": _Spec(
+        "s3",
+        (("S3_ACCESS_KEY_ID", "s3_access_key_id"), ("S3_SECRET_ACCESS_KEY", "s3_secret_access_key")),
+        BACKGROUND,
+    ),
+    "email": _Spec("resend", (("RESEND_API_KEY", "resend_api_key"),), REQUEST_PATH),
+    "malware": _Spec("cloudmersive", (("CLOUDMERSIVE_API_KEY", "cloudmersive_api_key"),), BACKGROUND),
+    "oauth": _Spec(
+        "google",
+        (("GOOGLE_CLIENT_ID", "google_client_id"), ("GOOGLE_CLIENT_SECRET", "google_client_secret")),
+        REQUEST_PATH,
+    ),
+}
+
+PROVIDER_KEYS = tuple(sorted({env for spec in _SPECS.values() for env, _ in spec.keys}))
+
+
+@dataclass(frozen=True)
+class Providers:
+    llm: LLM
+    embeddings: Embedder
+    parser: Parser
+    reranker: Reranker
+    storage: ObjectStorage
+    email: EmailSender
+    malware: MalwareScanner
+    oauth: OAuthProvider
+
+    def describe(self) -> dict[str, str]:
+        """Which provider each capability uses. Names only, never keys."""
+        return {cap: str(getattr(getattr(self, cap), "provider", "unknown")) for cap in CAPABILITIES}
+
+
+def resolve(capability: str, settings: Settings) -> str:
+    """The provider name a capability will use: the real provider's name or "simulator"."""
+    spec = _SPECS[capability]
+    choice = str(getattr(settings, f"{capability}_provider")).strip().lower()
+    missing = [env for env, attr in spec.keys if not getattr(settings, attr)]
+    if choice == "auto":
+        return "simulator" if missing else spec.real
+    if choice == "simulator":
+        return "simulator"
+    if choice == spec.real:
+        if missing:
+            raise ConfigError(f"{capability.upper()}_PROVIDER={spec.real} needs {', '.join(missing)}")
+        return spec.real
+    raise ConfigError(f"{capability.upper()}_PROVIDER must be auto, simulator or {spec.real}, not {choice!r}")
+
+
+def build_providers(
+    settings: Settings,
+    transport: httpx.AsyncBaseTransport | None = None,
+    retry_override: Retry | None = None,
+) -> Providers:
+    """Build every adapter. `transport` and `retry_override` exist for tests (fake network, fake clock)."""
+    chosen = {cap: resolve(cap, settings) for cap in CAPABILITIES}
+    if settings.environment == "production":
+        simulated = [cap for cap, name in chosen.items() if name == "simulator"]
+        if simulated:
+            raise ConfigError(f"Simulators are not allowed in production: {', '.join(simulated)}")
+
+    def retry(cap: str) -> Retry:
+        return retry_override or Retry(_SPECS[cap].policy)
+
+    s = settings
+    sim_secret = hashlib.sha256(b"policylens-simulator-links:" + str(s.sim_dir).encode()).digest()
+    real: dict[str, Callable[[], Any]] = {
+        "llm": lambda: OpenAICompatibleLLM(
+            _key(s.openai_api_key), s.llm_model, s.openai_base_url, retry("llm"), transport
+        ),
+        "embeddings": lambda: OpenAIEmbedder(
+            _key(s.openai_api_key), s.embed_model, s.openai_base_url, retry("embeddings"), transport
+        ),
+        "parser": lambda: LlamaParseParser(_key(s.llama_cloud_api_key), retry("parser"), transport),
+        "reranker": lambda: CohereReranker(_key(s.cohere_api_key), s.rerank_model, retry("reranker"), transport),
+        "storage": lambda: S3Storage(
+            s.s3_endpoint_url,
+            s.s3_bucket,
+            s.s3_region,
+            _key(s.s3_access_key_id),
+            _key(s.s3_secret_access_key),
+            retry("storage"),
+            transport,
+        ),
+        "email": lambda: ResendEmail(_key(s.resend_api_key), s.email_from, retry("email"), transport),
+        "malware": lambda: CloudmersiveScanner(_key(s.cloudmersive_api_key), retry("malware"), transport),
+        "oauth": lambda: GoogleOAuth(_key(s.google_client_id), _key(s.google_client_secret), retry("oauth"), transport),
+    }
+    simulators: dict[str, Callable[[], Any]] = {
+        "llm": lambda: SimulatedLLM(retry("llm")),
+        "embeddings": lambda: SimulatedEmbedder(s.embed_dim, retry("embeddings")),
+        "parser": lambda: SimulatedParser(retry("parser")),
+        "reranker": lambda: SimulatedReranker(retry("reranker")),
+        "storage": lambda: SimulatedStorage(s.sim_dir, s.s3_bucket, s.sim_storage_url, sim_secret, retry("storage")),
+        "email": lambda: SimulatedEmail(s.sim_dir, s.email_from, retry("email")),
+        "malware": lambda: SimulatedScanner(retry("malware")),
+        "oauth": lambda: SimulatedOAuth(retry("oauth")),
+    }
+    built = {cap: (simulators if name == "simulator" else real)[cap]() for cap, name in chosen.items()}
+    return Providers(**built)
+
+
+def _key(value: str | None) -> str:
+    if not value:  # resolve() already guarantees this; kept so a key can never be silently empty
+        raise ConfigError("A provider key is missing")
+    return value

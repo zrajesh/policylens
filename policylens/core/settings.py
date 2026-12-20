@@ -46,8 +46,44 @@ class Settings:
     embed_model: str = field(default_factory=lambda: _env("EMBED_MODEL", "text-embedding-3-small"))
     embed_dim: int = field(default_factory=lambda: _env_int("EMBED_DIM", 1536))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "gpt-4o-mini"))
-    # Secret: never logged, never part of repr.
+    openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
+    rerank_model: str = field(default_factory=lambda: _env("RERANK_MODEL", "rerank-v3.5"))
+    s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET", "policylens"))
+    s3_region: str = field(default_factory=lambda: _env("S3_REGION", "auto"))
+    email_from: str = field(default_factory=lambda: _env("EMAIL_FROM", "PolicyLens <no-reply@policylens.local>"))
+    # Where simulators keep their state (stored objects, sent emails) so tests and the app can read it.
+    sim_dir: Path = field(default_factory=lambda: Path(_env("SIM_DIR", ".local/sim")).resolve())
+    sim_storage_url: str = field(
+        default_factory=lambda: _env("SIM_STORAGE_URL", "http://localhost:8000/api/v1/_sim/storage")
+    )
+    # Which implementation each capability uses: "auto" (the real provider when its key is set,
+    # otherwise the simulator), "simulator", or a provider name. See adapters/registry.py.
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "auto"))
+    embeddings_provider: str = field(default_factory=lambda: _env("EMBEDDINGS_PROVIDER", "auto"))
+    parser_provider: str = field(default_factory=lambda: _env("PARSER_PROVIDER", "auto"))
+    reranker_provider: str = field(default_factory=lambda: _env("RERANKER_PROVIDER", "auto"))
+    storage_provider: str = field(default_factory=lambda: _env("STORAGE_PROVIDER", "auto"))
+    email_provider: str = field(default_factory=lambda: _env("EMAIL_PROVIDER", "auto"))
+    malware_provider: str = field(default_factory=lambda: _env("MALWARE_PROVIDER", "auto"))
+    oauth_provider: str = field(default_factory=lambda: _env("OAUTH_PROVIDER", "auto"))
+    # Secrets: never logged, never part of repr.
     openai_api_key: str | None = field(default_factory=lambda: os.getenv("OPENAI_API_KEY") or None, repr=False)
+    llama_cloud_api_key: str | None = field(
+        default_factory=lambda: os.getenv("LLAMA_CLOUD_API_KEY") or None, repr=False
+    )
+    cohere_api_key: str | None = field(default_factory=lambda: os.getenv("COHERE_API_KEY") or None, repr=False)
+    s3_access_key_id: str | None = field(default_factory=lambda: os.getenv("S3_ACCESS_KEY_ID") or None, repr=False)
+    s3_secret_access_key: str | None = field(
+        default_factory=lambda: os.getenv("S3_SECRET_ACCESS_KEY") or None, repr=False
+    )
+    resend_api_key: str | None = field(default_factory=lambda: os.getenv("RESEND_API_KEY") or None, repr=False)
+    cloudmersive_api_key: str | None = field(
+        default_factory=lambda: os.getenv("CLOUDMERSIVE_API_KEY") or None, repr=False
+    )
+    google_client_id: str | None = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID") or None, repr=False)
+    google_client_secret: str | None = field(
+        default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET") or None, repr=False
+    )
     inngest_signing_key: str | None = field(
         default_factory=lambda: os.getenv("INNGEST_SIGNING_KEY") or None, repr=False
     )

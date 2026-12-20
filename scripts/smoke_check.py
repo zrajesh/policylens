@@ -81,6 +81,8 @@ def check_backend() -> None:
     if database != "up":
         fail(f"backend health reports the database {database}")
     print("backend ok: /api/v1/health, database up")
+    chosen = main.app.state.providers.describe()
+    print("providers ok: " + ", ".join(f"{cap}={name}" for cap, name in chosen.items()))
 
 
 def main_() -> None:

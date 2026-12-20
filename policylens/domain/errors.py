@@ -19,3 +19,7 @@ class PayloadTooLarge(ServiceError):
 
 class UpstreamUnavailable(ServiceError):
     code = "upstream_error"
+
+
+class NotFound(ServiceError):
+    code = "not_found"

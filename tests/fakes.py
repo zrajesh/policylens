@@ -6,6 +6,7 @@ from typing import Any
 
 from policylens.domain.errors import UpstreamUnavailable
 from policylens.domain.models import RunState
+from policylens.domain.policy import RetryPolicy
 
 
 class FakeQueue:
@@ -31,19 +32,27 @@ async def stream(*parts: bytes) -> AsyncIterator[bytes]:
         yield part
 
 
+class FakeProvider:
+    """What every provider adapter exposes besides its calls."""
+
+    provider = "fake"
+    request_path = True
+    policy = RetryPolicy()
+
+
 class FakeChunker:
     def __init__(self, chunks: list[str]) -> None:
         self.chunks = chunks
 
-    def chunk(self, path: str) -> list[str]:
+    async def chunk(self, path: str) -> list[str]:
         return list(self.chunks)
 
 
-class FakeEmbedder:
+class FakeEmbedder(FakeProvider):
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: list[str]) -> list[list[float]]:
         self.calls.append(texts)
         return [[float(len(t)), 1.0] for t in texts]
 
@@ -54,13 +63,28 @@ class FakeStore:
         self.results = results or []
         self.searches: list[tuple[list[float], int]] = []
 
-    def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict[str, Any]]) -> None:
+    async def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict[str, Any]]) -> None:
         self.upserts.append((ids, vectors, payloads))
 
-    def search(self, vector: list[float], top_k: int) -> list[dict[str, Any]]:
+    async def search(self, vector: list[float], top_k: int) -> list[dict[str, Any]]:
         self.searches.append((vector, top_k))
         return self.results[:top_k]
 
 
 def files_in(path: Path) -> list[Path]:
     return sorted(path.iterdir()) if path.exists() else []
+
+
+class FakeLLM(FakeProvider):
+    def __init__(self, reply: str = "Fake answer") -> None:
+        self.reply = reply
+        self.calls: list[list[dict[str, str]]] = []
+
+    async def complete(self, messages: list[dict[str, str]], max_tokens: int = 1024, temperature: float = 0.2) -> str:
+        self.calls.append(messages)
+        return self.reply
+
+    async def stream(
+        self, messages: list[dict[str, str]], max_tokens: int = 1024, temperature: float = 0.2
+    ) -> AsyncIterator[str]:
+        yield self.reply
