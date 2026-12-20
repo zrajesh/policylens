@@ -28,16 +28,17 @@ Status: accepted (feature 0.2)
   same policy. `messages` carry no `user_id`, so a trigger (`feedback_owner_check`) rejects feedback
   from anyone but the conversation's owner. Deleting a policy unlinks conversations
   (`SET NULL (policy_id)`), and deleting a document unlinks the summary fields that cite it.
-  Ownership links are immutable after insert (trigger `forbid_owner_change`): a policy, document,
-  conversation, bill check or feedback row never changes owner, and a message never moves to another
-  conversation, so no UPDATE can carry dependent rows across users.
+  Ownership links are immutable after insert (trigger `forbid_owner_change`): policies, documents,
+  conversations, bill checks, feedback, sessions, auth tokens, OAuth accounts and consents never
+  change user; a document or summary field never moves to another policy; a message never moves to
+  another conversation. So no UPDATE can carry rows across users.
 - **Consents:** at most one live (not revoked) grant per user, kind and version; kind and version
   must not be empty.
 - **CHECK constraints only where the PRD fixes the values:** document kinds and statuses, token
   purposes, message roles, locales (`en`, `hi`), feedback rating (-1 or 1), confidence in [0, 1].
   `policies.status` and `bill_checks.status` are plain text until their features define the states.
-- **Additions not named in PRD section 11:** `updated_at` on every mutable table (including
-  `sessions`, `auth_tokens` and `consents`), `created_at` where the PRD omitted it, and
+- **Additions not named in PRD section 11:** `updated_at` on every mutable table, kept by a
+  database trigger (`set_updated_at`) so raw SQL updates can't leave it stale, `created_at` where the PRD omitted it, and
   `bigint GENERATED ALWAYS AS IDENTITY` keys for the append-only `login_attempts` and `audit_log`.
 - **Health probe.** The database probe opens a fresh unpooled connection per check with a 1 s
   timeout, so it reports whether a new connection works now and never a stale pooled one.

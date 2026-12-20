@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -310,7 +310,10 @@ async def test_ownership_links_cannot_be_moved_by_update(session: AsyncSession) 
     session.add(msg)
     await session.flush()
     fb = Feedback(message_id=msg.id, user_id=alice.id, rating=1)
-    session.add(fb)
+    field = PolicyField(policy_id=alices_policy.id, version=1, key="sum_insured", value="500000")
+    login = Session(user_id=alice.id, refresh_hash="r-move", expires_at=datetime.now(UTC) + timedelta(days=1))
+    consent = Consent(user_id=alice.id, kind="terms", version="1")
+    session.add_all([fb, field, login, consent])
     await session.flush()
 
     moves = [
@@ -319,6 +322,9 @@ async def test_ownership_links_cannot_be_moved_by_update(session: AsyncSession) 
         update(Policy).where(Policy.id == bobs_policy.id).values(user_id=alice.id),
         update(Document).where(Document.id == doc.id).values(policy_id=bobs_policy.id, user_id=bob.id),
         update(Feedback).where(Feedback.id == fb.id).values(user_id=bob.id),
+        update(PolicyField).where(PolicyField.id == field.id).values(policy_id=bobs_policy.id),
+        update(Session).where(Session.id == login.id).values(user_id=bob.id),
+        update(Consent).where(Consent.id == consent.id).values(user_id=bob.id),
     ]
     for statement in moves:
         with pytest.raises(DBAPIError, match="cannot be changed|must own"):
@@ -328,3 +334,10 @@ async def test_ownership_links_cannot_be_moved_by_update(session: AsyncSession) 
     # Other columns stay editable.
     await session.execute(update(Conversation).where(Conversation.id == alices_convo.id).values(title="Room rent"))
     await session.execute(update(Feedback).where(Feedback.id == fb.id).values(rating=-1))
+
+
+async def test_database_keeps_updated_at_on_raw_updates(session: AsyncSession) -> None:
+    user = await _user(session)
+    await session.execute(text("update users set updated_at = '2000-01-01' where id = :id"), {"id": user.id})
+    stamp = await session.scalar(select(User.updated_at).where(User.id == user.id))
+    assert stamp is not None and stamp.year > 2000

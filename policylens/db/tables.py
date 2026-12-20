@@ -262,6 +262,7 @@ class PolicyField(Base):
     clause_id: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
 
 
 class Conversation(Base):
@@ -335,6 +336,7 @@ class Feedback(Base):
     reasons: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
     comment: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
 
 
 class BillCheck(Base):
