@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Blocks a push unless every outgoing commit follows the repository rules:
+# owner authorship, no attribution lines, no forbidden terms, no secrets.
+set -euo pipefail
+
+owner_email="$(git config --get autobuild.ownerEmail || true)"
+forbidden="$(git config --get autobuild.forbiddenPattern || true)"
+zero="0000000000000000000000000000000000000000"
+fail() { echo "pre-push: $1" >&2; exit 1; }
+
+[ -n "$owner_email" ] || fail "autobuild.ownerEmail is not configured; run scripts/install-hooks.sh"
+
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue
+  if [ "$remote_sha" = "$zero" ]; then
+    range="$local_sha"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+
+  while read -r sha author committer; do
+    [ "$author" = "$owner_email" ] || fail "commit $sha author is not the owner"
+    [ "$committer" = "$owner_email" ] || fail "commit $sha committer is not the owner"
+  done < <(git log --format='%H %ae %ce' "$range")
+
+  if git log --format='%B' "$range" | grep -qiE '^(co-authored-by:|[a-z]+-session:)|generated with'; then
+    fail "a commit message contains an attribution line"
+  fi
+
+  if [ -n "$forbidden" ]; then
+    if git log --format='%an %ae %B' "$range" | grep -qiE "$forbidden"; then
+      fail "a commit message contains a forbidden term"
+    fi
+    if git ls-tree -r --name-only "$local_sha" | grep -qiE "$forbidden"; then
+      fail "a tracked file name contains a forbidden term"
+    fi
+    if git grep -qiE "$forbidden" "$local_sha" -- . ; then
+      fail "a tracked file contains a forbidden term"
+    fi
+  fi
+done
+
+scanner="$(git config --get autobuild.gitleaksPath || true)"
+if [ -z "$scanner" ] || [ ! -x "$scanner" ]; then
+  scanner="$(command -v gitleaks || true)"
+fi
+if [ -n "$scanner" ] && "$scanner" git --help >/dev/null 2>&1; then
+  "$scanner" git . --no-banner --redact >/dev/null || fail "secret scan found a leak"
+elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --no-banner --redact >/dev/null \
+    || fail "secret scan found a leak or could not run"
+else
+  fail "no secret scanner available (install gitleaks or start Docker)"
+fi
