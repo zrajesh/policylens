@@ -33,9 +33,9 @@ def _openai() -> OpenAI:
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
     client = _openai()
-    vectors = []
+    vectors: list[list[float]] = []
     for start in range(0, len(texts), EMBED_BATCH_SIZE):
-        batch = texts[start:start + EMBED_BATCH_SIZE]
+        batch = texts[start : start + EMBED_BATCH_SIZE]
         res = client.embeddings.create(model=EMBED_MODEL, input=batch)
         vectors.extend(item.embedding for item in res.data)
     return vectors

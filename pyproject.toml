@@ -34,7 +34,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 
 [tool.ruff]
-line-length = 110
+line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
@@ -48,3 +48,9 @@ ignore = []
 python_version = "3.13"
 strict = true
 ignore_missing_imports = true
+
+# Inngest's step API is loosely typed (see docs/decisions/0001-inngest-typing.md).
+[[tool.mypy.overrides]]
+module = "policylens.workflows"
+disallow_untyped_defs = false
+disable_error_code = ["arg-type", "var-annotated", "return-value", "index", "no-untyped-def"]

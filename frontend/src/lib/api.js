@@ -16,11 +16,11 @@ async function request(path, options) {
 export function uploadPdf(file) {
   const form = new FormData()
   form.append('file', file)
-  return request('/api/upload', { method: 'POST', body: form })
+  return request('/api/v1/upload', { method: 'POST', body: form })
 }
 
 export function askQuestion(question, topK) {
-  return request('/api/query', {
+  return request('/api/v1/query', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question, top_k: topK }),
@@ -31,7 +31,7 @@ export async function waitForRun(eventId, { signal } = {}) {
   const started = Date.now()
   while (Date.now() - started < POLL_TIMEOUT_MS) {
     if (signal?.aborted) throw new Error('Cancelled')
-    const { status = 'Unknown', output = null } = await request(`/api/runs/${eventId}`, { signal })
+    const { status = 'Unknown', output = null } = await request(`/api/v1/runs/${eventId}`, { signal })
     if (DONE.has(status)) return output
     if (FAILED.has(status)) {
       const { message = `Run ${status.toLowerCase()}` } = output ?? {}

@@ -1,4 +1,3 @@
-import os
 import re
 import uuid
 from pathlib import Path
@@ -7,24 +6,30 @@ import httpx
 import inngest
 from fastapi import APIRouter, HTTPException, UploadFile
 
-from custom_types import EventAccepted, QueryRequest, RunStatus
+from policylens.api.schemas import EventAccepted, QueryRequest, RunStatus
+from policylens.core.settings import get_settings
+from policylens.services.health import check_health
 
-UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", "uploads")).resolve()
-MAX_UPLOAD_BYTES = 25 * 1024 * 1024
-INNGEST_API_BASE = os.getenv("INNGEST_API_BASE", "http://127.0.0.1:8288/v1")
+settings = get_settings()
+
+UPLOAD_DIR = settings.upload_dir
+MAX_UPLOAD_BYTES = settings.max_upload_bytes
+INNGEST_API_BASE = settings.inngest_api_base
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
-def build_router(inngest_client: inngest.Inngest) -> APIRouter:
-    router = APIRouter(prefix="/api")
+def build_router(  # noqa: C901 - route table, one nested handler per endpoint
+    inngest_client: inngest.Inngest,
+) -> APIRouter:
+    router = APIRouter()
 
     @router.get("/health")
-    async def health():
-        return {"status": "ok"}
+    async def health() -> dict[str, object]:
+        return await check_health(settings)
 
     @router.post("/upload", response_model=EventAccepted, status_code=202)
-    async def upload_pdf(file: UploadFile):
+    async def upload_pdf(file: UploadFile) -> EventAccepted:
         original = Path(file.filename or "document.pdf").name
         if not original.lower().endswith(".pdf"):
             raise HTTPException(400, "Only PDF files are supported")
@@ -53,14 +58,14 @@ def build_router(inngest_client: inngest.Inngest) -> APIRouter:
         return EventAccepted(event_id=ids[0])
 
     @router.post("/query", response_model=EventAccepted, status_code=202)
-    async def query(req: QueryRequest):
+    async def query(req: QueryRequest) -> EventAccepted:
         ids = await inngest_client.send(
             inngest.Event(name="rag/query_pdf_ai", data={"question": req.question, "top_k": req.top_k})
         )
         return EventAccepted(event_id=ids[0])
 
     @router.get("/runs/{event_id}", response_model=RunStatus)
-    async def run_status(event_id: str):
+    async def run_status(event_id: str) -> RunStatus:
         if not EVENT_ID_RE.match(event_id):
             raise HTTPException(400, "Invalid event id")
         try:
@@ -68,7 +73,7 @@ def build_router(inngest_client: inngest.Inngest) -> APIRouter:
                 res = await client.get(f"{INNGEST_API_BASE}/events/{event_id}/runs")
                 res.raise_for_status()
         except httpx.HTTPError:
-            raise HTTPException(502, "Could not reach Inngest")
+            raise HTTPException(502, "Could not reach Inngest") from None
 
         runs = res.json().get("data") or []
         if not runs:

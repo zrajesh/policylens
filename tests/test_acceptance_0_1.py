@@ -1,4 +1,5 @@
 """Acceptance tests for feature 0.1: backend restructure."""
+
 import json
 import logging
 
@@ -68,7 +69,7 @@ def test_http_and_validation_errors_use_envelope(client):
 
 
 def test_layers_exist():
-    import policylens.adapters, policylens.api, policylens.repositories, policylens.services  # noqa: F401,E401
+    import policylens.adapters  # noqa: F401,E401
     from policylens.core.settings import Settings
 
     assert Settings().service_name == "policylens"

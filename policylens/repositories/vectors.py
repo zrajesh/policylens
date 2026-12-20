@@ -1,9 +1,10 @@
 import os
+from typing import Any
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-from data_loader import EMBED_DIM
+from policylens.adapters.documents import EMBED_DIM
 
 
 class QdrantStorage:
@@ -16,11 +17,11 @@ class QdrantStorage:
                 vectors_config=VectorParams(size=dim, distance=Distance.COSINE),
             )
 
-    def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict]) -> None:
-        points = [PointStruct(id=i, vector=v, payload=p) for i, v, p in zip(ids, vectors, payloads)]
+    def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict[str, Any]]) -> None:
+        points = [PointStruct(id=i, vector=v, payload=p) for i, v, p in zip(ids, vectors, payloads, strict=False)]
         self.client.upsert(collection_name=self.collection, points=points)
 
-    def search(self, query_vector: list[float], top_k: int = 5) -> dict:
+    def search(self, query_vector: list[float], top_k: int = 5) -> dict[str, list[str]]:
         res = self.client.query_points(
             collection_name=self.collection,
             query=query_vector,
