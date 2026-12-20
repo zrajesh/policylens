@@ -2,6 +2,7 @@
 # Starts the local services: Postgres 16, Redis, Qdrant, S3-compatible object storage and the Inngest
 # dev server. Uses Docker Compose when Docker is available; otherwise starts locally installed or
 # downloaded binaries under .local/. Safe to run repeatedly: anything already listening is reused.
+# `scripts/services.sh stop` stops the local services this script started (not reused ones).
 #
 # Local credentials: Postgres runs with trust auth on localhost only, so no password is needed or
 # stored. Object storage runs with its built-in local-only defaults.
@@ -9,7 +10,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 LOCAL="$PWD/.local"
-mkdir -p "$LOCAL/bin" "$LOCAL/log"
+RUN="$LOCAL/run"
+mkdir -p "$LOCAL/bin" "$LOCAL/log" "$RUN"
 QDRANT_VERSION="1.15.1"
 INNGEST_CLI_VERSION="1.58.0"
 PG_PORT="${PG_PORT:-5432}"
@@ -25,6 +27,24 @@ wait_for() { # name port seconds
 as_pg_owner() {
   if [ "$(id -u)" = "0" ]; then runuser -u postgres -- "$@"; else "$@"; fi
 }
+
+started() { echo "$2" >"$RUN/$1.pid"; } # name pid
+
+if [ "${1:-up}" = "stop" ]; then
+  for name in inngest s3 qdrant; do
+    if [ -f "$RUN/$name.pid" ]; then
+      kill -- "-$(cat "$RUN/$name.pid")" 2>/dev/null || true # the whole process group
+      rm -f "$RUN/$name.pid"
+    fi
+  done
+  if [ -f "$RUN/redis.pid" ]; then kill "$(cat "$RUN/redis.pid")" 2>/dev/null || true; rm -f "$RUN/redis.pid"; fi
+  if [ -f "$RUN/pgdata" ]; then
+    as_pg_owner /usr/lib/postgresql/16/bin/pg_ctl -D "$(cat "$RUN/pgdata")" stop -m fast >/dev/null || true
+    rm -f "$RUN/pgdata"
+  fi
+  echo "Local services stopped"
+  exit 0
+fi
 
 if [ "${USE_DOCKER:-auto}" != "0" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   echo "Starting services with Docker Compose"
@@ -49,6 +69,7 @@ else
     [ -f "$data/PG_VERSION" ] || as_pg_owner "$pgbin/initdb" -D "$data" -U postgres --auth=trust -E UTF8 >/dev/null
     as_pg_owner "$pgbin/pg_ctl" -D "$data" -l "$data/postgres.log" -w \
       -o "-p $PG_PORT -c listen_addresses=127.0.0.1 -k /tmp" start >/dev/null
+    echo "$data" >"$RUN/pgdata"
   fi
   wait_for postgres "$PG_PORT" 30
   psql_admin=(psql -h 127.0.0.1 -p "$PG_PORT" -U postgres -v ON_ERROR_STOP=1 -qtA)
@@ -65,7 +86,7 @@ else
   if ! listening 6379; then
     command -v redis-server >/dev/null || { echo "redis-server is not installed (apt-get install redis-server)" >&2; exit 1; }
     redis-server --port 6379 --bind 127.0.0.1 --daemonize yes --save "" --appendonly no \
-      --logfile "$LOCAL/log/redis.log" >/dev/null
+      --logfile "$LOCAL/log/redis.log" --pidfile "$RUN/redis.pid" >/dev/null
   fi
   wait_for redis 6379 15
 
@@ -76,9 +97,10 @@ else
         | tar xz -C "$LOCAL/bin" qdrant
     fi
     mkdir -p "$LOCAL/qdrant"
-    (cd "$LOCAL/qdrant" && QDRANT__STORAGE__STORAGE_PATH="$LOCAL/qdrant/storage" \
+    QDRANT__STORAGE__STORAGE_PATH="$LOCAL/qdrant/storage" QDRANT__STORAGE__SNAPSHOTS_PATH="$LOCAL/qdrant/snapshots" \
       QDRANT__SERVICE__HOST=127.0.0.1 QDRANT__TELEMETRY_DISABLED=true \
-      nohup "$LOCAL/bin/qdrant" >"$LOCAL/log/qdrant.log" 2>&1 &)
+      setsid "$LOCAL/bin/qdrant" >"$LOCAL/log/qdrant.log" 2>&1 </dev/null &
+    started qdrant $!
   fi
   wait_for qdrant 6333 30
 
@@ -86,17 +108,19 @@ else
   if ! listening 9000; then
     if command -v minio >/dev/null; then
       mkdir -p "$LOCAL/minio"
-      nohup minio server "$LOCAL/minio" --address 127.0.0.1:9000 >"$LOCAL/log/minio.log" 2>&1 &
+      setsid minio server "$LOCAL/minio" --address 127.0.0.1:9000 >"$LOCAL/log/minio.log" 2>&1 </dev/null &
     else
-      nohup uvx --from 'moto[server]==5.1.4' moto_server -H 127.0.0.1 -p 9000 >"$LOCAL/log/s3.log" 2>&1 &
+      setsid uvx --from 'moto[server]==5.1.4' moto_server -H 127.0.0.1 -p 9000 >"$LOCAL/log/s3.log" 2>&1 </dev/null &
     fi
+    started s3 $!
   fi
   wait_for "object storage" 9000 60
 
   # Inngest dev server, pointed at the local API.
   if ! listening 8288; then
-    nohup npx -y "inngest-cli@${INNGEST_CLI_VERSION}" dev -u http://127.0.0.1:8000/api/inngest --no-discovery \
-      >"$LOCAL/log/inngest.log" 2>&1 &
+    setsid npx -y "inngest-cli@${INNGEST_CLI_VERSION}" dev -u http://127.0.0.1:8000/api/inngest --no-discovery \
+      >"$LOCAL/log/inngest.log" 2>&1 </dev/null &
+    started inngest $!
   fi
   wait_for inngest 8288 90
 fi
