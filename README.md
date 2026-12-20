@@ -182,6 +182,12 @@ uv run pytest                               # unit + integration tests (needs th
 
 To run the app itself in containers too: `docker compose --profile app up -d --build`.
 
+No provider keys are needed. Every external provider (LLM, embeddings, parsing, reranking, object
+storage, email, malware scan, Google sign-in) has a deterministic simulator that is used until its key
+is set in `.env`; `<CAPABILITY>_PROVIDER=simulator` forces one. The smoke test prints which
+provider each capability uses. Simulated emails land in `.local/sim/outbox/`. See
+[ADR 0004](docs/decisions/0004-provider-adapters.md).
+
 ## Roadmap
 
 | Milestone | Scope |
