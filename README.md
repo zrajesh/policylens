@@ -123,12 +123,17 @@ The full stack rationale is in the [product requirements](docs/PRD.md#8-technica
 
 ```
 .
-├── main.py               # FastAPI app and Inngest functions (ingest, query)
-├── api.py                # Upload, query and run-status endpoints
-├── data_loader.py        # PDF loading, chunking, embeddings
-├── vector_db.py          # Qdrant storage wrapper
-├── custom_types.py       # Pydantic models
-├── frontend/             # React app (Vite), served by nginx in Docker
+├── main.py               # Composition root: settings, logging, routes, Inngest functions
+├── policylens/
+│   ├── api/              # HTTP handlers and request/response schemas (/api/v1)
+│   ├── services/         # Business logic: ingest, query, RAG, health
+│   ├── domain/           # Models, errors and the interfaces services depend on
+│   ├── repositories/     # Storage: uploads on disk, vectors in Qdrant
+│   ├── adapters/         # External services: Inngest queue, PDF chunking, embeddings, probes
+│   ├── core/             # Settings, JSON logging, request ids, error envelope
+│   └── workflows.py      # Inngest durable functions (thin glue over RagService)
+├── tests/                # pytest suite (synthetic data only)
+├── frontend/             # React + TypeScript app (Vite), served by nginx in Docker
 ├── docs/
 │   ├── PRD.md            # Product requirements
 │   └── UI_DESIGN.md      # Design system, screens, motion, accessibility

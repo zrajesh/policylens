@@ -8,6 +8,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
+class ConfigError(RuntimeError):
+    pass
+
+
 def _env(name: str, default: str) -> str:
     return os.getenv(name, default)
 
@@ -26,13 +30,35 @@ class Settings:
     qdrant_url: str = field(default_factory=lambda: _env("QDRANT_URL", "http://localhost:6333"))
     qdrant_collection: str = field(default_factory=lambda: _env("QDRANT_COLLECTION", "docs"))
     inngest_api_base: str = field(default_factory=lambda: _env("INNGEST_API_BASE", "http://127.0.0.1:8288/v1"))
-    inngest_dev: bool = field(default_factory=lambda: _env("INNGEST_DEV", "1") == "1")
+    # Production mode (signed requests) unless dev mode is asked for explicitly.
+    inngest_dev: bool = field(default_factory=lambda: _env("INNGEST_DEV", "0") == "1")
+    inngest_base_url: str | None = field(default_factory=lambda: os.getenv("INNGEST_BASE_URL") or None)
     health_timeout_s: float = field(default_factory=lambda: float(_env("HEALTH_TIMEOUT_S", "1.0")))
     embed_model: str = field(default_factory=lambda: _env("EMBED_MODEL", "text-embedding-3-small"))
     embed_dim: int = field(default_factory=lambda: _env_int("EMBED_DIM", 1536))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "gpt-4o-mini"))
     # Secret: never logged, never part of repr.
     openai_api_key: str | None = field(default_factory=lambda: os.getenv("OPENAI_API_KEY") or None, repr=False)
+    inngest_signing_key: str | None = field(
+        default_factory=lambda: os.getenv("INNGEST_SIGNING_KEY") or None, repr=False
+    )
+    inngest_event_key: str | None = field(default_factory=lambda: os.getenv("INNGEST_EVENT_KEY") or None, repr=False)
+
+    def validate(self) -> None:
+        """Fail fast at startup on unsafe or incomplete configuration."""
+        if not self.inngest_dev:
+            missing = [
+                name
+                for name, value in (
+                    ("INNGEST_SIGNING_KEY", self.inngest_signing_key),
+                    ("INNGEST_EVENT_KEY", self.inngest_event_key),
+                )
+                if not value
+            ]
+            if missing:
+                raise ConfigError(
+                    f"Inngest production mode needs {', '.join(missing)}. Set them, or set INNGEST_DEV=1 for local dev."
+                )
 
 
 @lru_cache(maxsize=1)

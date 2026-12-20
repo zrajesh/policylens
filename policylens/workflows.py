@@ -20,6 +20,10 @@ def build_inngest_client(settings: Settings) -> inngest.Inngest:
         app_id="rag_app",
         logger=logging.getLogger("policylens.inngest"),
         is_production=not settings.inngest_dev,
+        signing_key=settings.inngest_signing_key,
+        event_key=settings.inngest_event_key,
+        api_base_url=settings.inngest_base_url,
+        event_api_base_url=settings.inngest_base_url,
         serializer=inngest.PydanticSerializer(),
     )
 

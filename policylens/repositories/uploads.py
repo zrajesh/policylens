@@ -7,6 +7,14 @@ from pathlib import Path
 from policylens.domain.errors import PayloadTooLarge
 
 
+def human_size(size: int) -> str:
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):g} MB"
+    if size >= 1024:
+        return f"{size / 1024:g} KB"
+    return f"{size} bytes"
+
+
 class LocalUploadStore:
     def __init__(self, root: Path) -> None:
         self._root = root
@@ -20,7 +28,7 @@ class LocalUploadStore:
                 async for chunk in chunks:
                     size += len(chunk)
                     if size > max_bytes:
-                        raise PayloadTooLarge(f"File is larger than {max_bytes // (1024 * 1024)} MB")
+                        raise PayloadTooLarge(f"File is larger than {human_size(max_bytes)}")
                     out.write(chunk)
         except BaseException:
             dest.unlink(missing_ok=True)

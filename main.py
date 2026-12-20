@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from policylens.adapters.documents import OpenAIEmbedder, PdfChunker
 from policylens.adapters.jobs import InngestJobQueue
+from policylens.adapters.probes import HttpProbe
 from policylens.api.v1 import build_router
 from policylens.core.errors import install_error_handlers
 from policylens.core.logging import configure_logging
@@ -23,6 +24,7 @@ from policylens.workflows import build_functions, build_inngest_client
 
 def create_app(settings: Settings) -> FastAPI:
     configure_logging(settings.log_level)
+    settings.validate()
 
     client = build_inngest_client(settings)
     queue = InngestJobQueue(client, settings.inngest_api_base)
@@ -44,7 +46,12 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="PolicyLens")
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
-    app.include_router(build_router(partial(check_health, settings), ingest, queries), prefix="/api/v1")
+    probes = {
+        "qdrant": HttpProbe(f"{settings.qdrant_url}/readyz", settings.health_timeout_s),
+        "inngest": HttpProbe(settings.inngest_api_base.removesuffix("/v1"), settings.health_timeout_s),
+    }
+    health = partial(check_health, settings.service_name, probes)
+    app.include_router(build_router(health, ingest, queries), prefix="/api/v1")
     inngest.fast_api.serve(app, client, build_functions(client, rag, settings))
     return app
 

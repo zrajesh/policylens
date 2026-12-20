@@ -41,3 +41,9 @@ class VectorStore(Protocol):
     def search(self, vector: list[float], top_k: int) -> list[dict[str, Any]]:
         """Payloads of the nearest points, best first."""
         ...
+
+
+class Probe(Protocol):
+    async def check(self) -> bool:
+        """True when the dependency is reachable and healthy."""
+        ...
