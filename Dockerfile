@@ -7,6 +7,7 @@ COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY *.py ./
+COPY policylens ./policylens
 RUN mkdir -p uploads
 
 EXPOSE 8000
