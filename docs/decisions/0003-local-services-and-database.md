@@ -3,8 +3,8 @@
 Status: accepted (feature 0.2)
 
 - **One script starts every service.** `scripts/services.sh` (run by `./init.sh`) uses Docker Compose
-  when Docker works and otherwise starts local installs: a project-local Postgres 16 cluster under
-  `.local/pgdata`, `redis-server`, the official Qdrant release binary and the Inngest CLI via `npx`.
+  when Docker works and otherwise starts local installs: a dedicated Postgres 16 cluster (under
+  `.local/pgdata`, or `/var/tmp/policylens-pg/` when run as root, since Postgres runs as `postgres`), `redis-server`, the official Qdrant release binary and the Inngest CLI via `npx`.
   Anything already listening on its port is reused, which is how CI combines job service containers
   (Postgres, Redis, Qdrant) with the local path for the rest.
 - **No database password anywhere.** Local and CI Postgres use trust auth bound to localhost, so

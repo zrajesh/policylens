@@ -37,14 +37,17 @@ else
   if ! listening "$PG_PORT"; then
     pgbin="$(ls -d /usr/lib/postgresql/16/bin 2>/dev/null || true)"
     [ -n "$pgbin" ] || { echo "Postgres 16 is not installed (apt-get install postgresql-16)" >&2; exit 1; }
-    data="$LOCAL/pgdata"
-    if [ ! -f "$data/PG_VERSION" ]; then
+    # Postgres refuses to run as root, so as root the cluster runs as the postgres user, in a
+    # directory that user can reach even when this checkout sits under a root-only path.
+    if [ "$(id -u)" = "0" ]; then
+      data="/var/tmp/policylens-pg/$(printf '%s' "$PWD" | sha256sum | cut -c1-12)"
+      mkdir -p "$data" && chown -R postgres "/var/tmp/policylens-pg" && chmod 700 "$data"
+    else
+      data="$LOCAL/pgdata"
       mkdir -p "$data"
-      [ "$(id -u)" = "0" ] && chown postgres "$data" "$LOCAL/log"
-      as_pg_owner "$pgbin/initdb" -D "$data" -U postgres --auth=trust -E UTF8 >/dev/null
     fi
-    [ "$(id -u)" = "0" ] && chown postgres "$LOCAL/log"
-    as_pg_owner "$pgbin/pg_ctl" -D "$data" -l "$LOCAL/log/postgres.log" -w \
+    [ -f "$data/PG_VERSION" ] || as_pg_owner "$pgbin/initdb" -D "$data" -U postgres --auth=trust -E UTF8 >/dev/null
+    as_pg_owner "$pgbin/pg_ctl" -D "$data" -l "$data/postgres.log" -w \
       -o "-p $PG_PORT -c listen_addresses=127.0.0.1 -k /tmp" start >/dev/null
   fi
   wait_for postgres "$PG_PORT" 30
