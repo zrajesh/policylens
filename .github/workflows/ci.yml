@@ -18,6 +18,8 @@ jobs:
       - run: uv sync
       - name: Tests
         run: |
+          uv run ruff check .
+          uv run mypy .
           if [ -d tests ]; then uv run pytest -q; else echo "no backend tests yet"; fi
       - name: Smoke
         run: INNGEST_DEV=1 uv run python -c "import main"
