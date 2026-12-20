@@ -32,6 +32,7 @@ dev = [
 pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = ["integration: needs the local services from ./init.sh (real Postgres, Redis, Qdrant)"]
 
 [tool.ruff]
 line-length = 120
