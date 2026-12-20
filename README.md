@@ -164,7 +164,8 @@ cp .env.example .env
 
 `./init.sh` runs `scripts/services.sh`, which starts Postgres 16, Redis, Qdrant, S3-compatible object
 storage and the Inngest dev server (Docker Compose when available, local installs otherwise), then
-`alembic upgrade head`.
+`alembic upgrade head`. `PG_PORT=55432 ./init.sh` runs Postgres on another port; `DATABASE_URL` and
+`TEST_DATABASE_URL` follow it unless set.
 
 ```bash
 uv run uvicorn main:app --reload            # API on :8000

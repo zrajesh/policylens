@@ -10,6 +10,11 @@ uv sync --frozen 2>/dev/null || uv sync
 (cd frontend && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund))
 
 echo "2/5 Starting services"
+# PG_PORT moves the local Postgres; the database URLs follow it unless they are set explicitly.
+if [ -n "${PG_PORT:-}" ]; then
+  export DATABASE_URL="${DATABASE_URL:-postgresql+asyncpg://policylens@localhost:${PG_PORT}/policylens}"
+  export TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgresql+asyncpg://policylens@localhost:${PG_PORT}/policylens_test}"
+fi
 # Docker Compose when available, otherwise locally installed services (see scripts/services.sh).
 ./scripts/services.sh
 
