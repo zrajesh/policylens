@@ -36,6 +36,10 @@ Details and acceptance criteria are in `features.json`.
 
 Out of scope for this build: F14 medical report explainer (needs a separate safety review), passkeys.
 
+## In progress
+
+- 0.2 Local services and database (run of 2026-12-20 21:10Z)
+
 ## Run log
 
 | Date (UTC) | Features | Result |
