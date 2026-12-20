@@ -22,21 +22,55 @@ CORE_TABLES = {
     "sessions": {"id", "user_id", "refresh_hash", "expires_at", "revoked_at", "user_agent"},
     "consents": {"id", "user_id", "kind", "version", "granted_at", "revoked_at"},
     "policies": {
-        "id", "user_id", "insurer", "plan_name", "policy_number_enc", "period_start", "period_end",
-        "status", "active_version",
+        "id",
+        "user_id",
+        "insurer",
+        "plan_name",
+        "policy_number_enc",
+        "period_start",
+        "period_end",
+        "status",
+        "active_version",
     },
     "documents": {
-        "id", "policy_id", "user_id", "kind", "storage_key", "sha256", "pages", "version", "status",
-        "error", "created_at",
+        "id",
+        "policy_id",
+        "user_id",
+        "kind",
+        "storage_key",
+        "sha256",
+        "pages",
+        "version",
+        "status",
+        "error",
+        "created_at",
     },
     "policy_fields": {
-        "id", "policy_id", "version", "key", "value", "unit", "source_document_id", "page", "clause_id",
+        "id",
+        "policy_id",
+        "version",
+        "key",
+        "value",
+        "unit",
+        "source_document_id",
+        "page",
+        "clause_id",
         "confidence",
     },
     "conversations": {"id", "user_id", "policy_id", "title", "created_at"},
     "messages": {
-        "id", "conversation_id", "role", "content", "answer_json", "model", "prompt_version",
-        "index_version", "latency_ms", "tokens_in", "tokens_out", "cost_usd",
+        "id",
+        "conversation_id",
+        "role",
+        "content",
+        "answer_json",
+        "model",
+        "prompt_version",
+        "index_version",
+        "latency_ms",
+        "tokens_in",
+        "tokens_out",
+        "cost_usd",
     },
     "feedback": {"id", "message_id", "user_id", "rating", "reasons", "comment"},
     "bill_checks": {"id", "user_id", "policy_id", "document_id", "status", "result_json"},
@@ -67,10 +101,7 @@ def _tables_and_columns() -> dict[str, set[str]]:
         try:
             async with engine.connect() as conn:
                 rows = await conn.execute(
-                    text(
-                        "select table_name, column_name from information_schema.columns "
-                        "where table_schema = 'public'"
-                    )
+                    text("select table_name, column_name from information_schema.columns where table_schema = 'public'")
                 )
                 out: dict[str, set[str]] = {}
                 for table, column in rows:

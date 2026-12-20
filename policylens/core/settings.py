@@ -27,6 +27,15 @@ class Settings:
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
     upload_dir: Path = field(default_factory=lambda: Path(_env("UPLOAD_DIR", "uploads")).resolve())
     max_upload_bytes: int = field(default_factory=lambda: _env_int("MAX_UPLOAD_BYTES", 25 * 1024 * 1024))
+    # Local default: trust auth on localhost, so the URL carries no password (see scripts/services.sh).
+    database_url: str = field(
+        default_factory=lambda: _env("DATABASE_URL", "postgresql+asyncpg://policylens@localhost:5432/policylens"),
+        repr=False,
+    )
+    db_pool_size: int = field(default_factory=lambda: _env_int("DB_POOL_SIZE", 5))
+    db_statement_timeout_ms: int = field(default_factory=lambda: _env_int("DB_STATEMENT_TIMEOUT_MS", 5000))
+    redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"), repr=False)
+    s3_endpoint_url: str = field(default_factory=lambda: _env("S3_ENDPOINT_URL", "http://localhost:9000"))
     qdrant_url: str = field(default_factory=lambda: _env("QDRANT_URL", "http://localhost:6333"))
     qdrant_collection: str = field(default_factory=lambda: _env("QDRANT_COLLECTION", "docs"))
     inngest_api_base: str = field(default_factory=lambda: _env("INNGEST_API_BASE", "http://127.0.0.1:8288/v1"))

@@ -8,6 +8,8 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "inngest>=0.5.20",
@@ -17,6 +19,7 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.34",
     "qdrant-client>=1.20.1",
+    "sqlalchemy[asyncio]>=2.0",
     "uvicorn>=0.56.0",
 ]
 
@@ -25,6 +28,7 @@ dev = [
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pyyaml>=6.0.4",
     "ruff>=0.17.8",
 ]
 
@@ -32,6 +36,7 @@ dev = [
 pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 markers = ["integration: needs the local services from ./init.sh (real Postgres, Redis, Qdrant)"]
 
 [tool.ruff]
@@ -43,7 +48,7 @@ select = ["E", "F", "I", "B", "UP", "S", "C90"]
 ignore = []
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S106"]  # assert, and synthetic token values
 
 [tool.mypy]
 python_version = "3.13"

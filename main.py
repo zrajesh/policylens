@@ -7,12 +7,13 @@ from fastapi import FastAPI
 
 from policylens.adapters.documents import OpenAIEmbedder, PdfChunker
 from policylens.adapters.jobs import InngestJobQueue
-from policylens.adapters.probes import HttpProbe
+from policylens.adapters.probes import DatabaseProbe, HttpProbe
 from policylens.api.v1 import build_router
 from policylens.core.errors import install_error_handlers
 from policylens.core.logging import configure_logging
 from policylens.core.middleware import RequestIdMiddleware
 from policylens.core.settings import Settings, get_settings
+from policylens.domain.ports import Probe
 from policylens.repositories.uploads import LocalUploadStore
 from policylens.repositories.vectors import QdrantVectorStore
 from policylens.services.health import check_health
@@ -46,7 +47,8 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="PolicyLens")
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
-    probes = {
+    probes: dict[str, Probe] = {
+        "database": DatabaseProbe(settings.database_url, settings.health_timeout_s),
         "qdrant": HttpProbe(f"{settings.qdrant_url}/readyz", settings.health_timeout_s),
         "inngest": HttpProbe(settings.inngest_api_base.removesuffix("/v1"), settings.health_timeout_s),
     }

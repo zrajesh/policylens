@@ -1,0 +1,31 @@
+# 0003: Local services and database
+
+Status: accepted (feature 0.2)
+
+- **One script starts every service.** `scripts/services.sh` (run by `./init.sh`) uses Docker Compose
+  when Docker works and otherwise starts local installs: a project-local Postgres 16 cluster under
+  `.local/pgdata`, `redis-server`, the official Qdrant release binary and the Inngest CLI via `npx`.
+  Anything already listening on its port is reused, which is how CI combines job service containers
+  (Postgres, Redis, Qdrant) with the local path for the rest.
+- **No database password anywhere.** Local and CI Postgres use trust auth bound to localhost, so
+  connection strings in the repository carry no credentials. Deployed environments set
+  `DATABASE_URL` from their secret store.
+- **Object storage stand-in.** The upstream `minio/minio` image is no longer published on Docker
+  Hub, so Compose uses Chainguard's MinIO build pinned by digest. Without Docker, MinIO is used if
+  installed; otherwise the moto S3 server (`uvx moto[server]`) stands in, because the MinIO download
+  host is not reachable from the build environment. Both speak the S3 API the storage adapter (0.3)
+  targets, and R2 is the production backend. Reversible.
+- **Schema conventions.** UUID keys from `gen_random_uuid()`; `timestamptz` everywhere; every foreign
+  key indexed (alone or as the leading column of a composite index) with an explicit `ON DELETE`.
+  User-owned rows cascade from `users`, so account deletion (F7) removes them in one statement;
+  `audit_log.actor_id` is `SET NULL` so the audit trail outlives the account. Email uniqueness is
+  case-insensitive and ignores soft-deleted accounts.
+- **CHECK constraints only where the PRD fixes the values:** document kinds and statuses, token
+  purposes, message roles, locales (`en`, `hi`), feedback rating (-1 or 1), confidence in [0, 1].
+  `policies.status` and `bill_checks.status` are plain text until their features define the states.
+- **Additions not named in PRD section 11:** `updated_at` on mutable tables, `created_at` where the
+  PRD omitted it, and integer identity keys for the append-only `login_attempts` and `audit_log`.
+- **Health probe.** The database probe opens a fresh unpooled connection per check with a 1 s
+  timeout, so it reports whether a new connection works now and never a stale pooled one.
+- **Integration tests fail, not skip, without Postgres**, so a missing database can never turn into
+  a green run. Each test runs in a rolled-back transaction on `policylens_test`.
