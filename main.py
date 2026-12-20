@@ -1,22 +1,52 @@
-"""Application entry point: wires settings, logging, middleware, routes and Inngest."""
+"""Application entry point and composition root: the only place concrete implementations are chosen."""
+
+from functools import partial
 
 import inngest.fast_api
 from fastapi import FastAPI
 
+from policylens.adapters.documents import OpenAIEmbedder, PdfChunker
+from policylens.adapters.jobs import InngestJobQueue
 from policylens.api.v1 import build_router
 from policylens.core.errors import install_error_handlers
 from policylens.core.logging import configure_logging
 from policylens.core.middleware import RequestIdMiddleware
-from policylens.core.settings import get_settings
-from policylens.workflows import FUNCTIONS, inngest_client
+from policylens.core.settings import Settings, get_settings
+from policylens.repositories.uploads import LocalUploadStore
+from policylens.repositories.vectors import QdrantVectorStore
+from policylens.services.health import check_health
+from policylens.services.ingest import IngestService
+from policylens.services.query import QueryService
+from policylens.services.rag import RagService
+from policylens.workflows import build_functions, build_inngest_client
 
-settings = get_settings()
-configure_logging(settings.log_level)
 
-app = FastAPI(title="PolicyLens")
-app.add_middleware(RequestIdMiddleware)
-install_error_handlers(app)
-_router = build_router(inngest_client)
-app.include_router(_router, prefix="/api/v1")
+def create_app(settings: Settings) -> FastAPI:
+    configure_logging(settings.log_level)
 
-inngest.fast_api.serve(app, inngest_client, FUNCTIONS)
+    client = build_inngest_client(settings)
+    queue = InngestJobQueue(client, settings.inngest_api_base)
+    ingest = IngestService(LocalUploadStore(settings.upload_dir), queue, settings.max_upload_bytes)
+    queries = QueryService(queue)
+
+    rag_service: RagService | None = None
+
+    def rag() -> RagService:
+        nonlocal rag_service
+        if rag_service is None:
+            rag_service = RagService(
+                PdfChunker(),
+                OpenAIEmbedder(settings.embed_model, settings.openai_api_key),
+                QdrantVectorStore(settings.qdrant_url, settings.qdrant_collection, settings.embed_dim),
+            )
+        return rag_service
+
+    app = FastAPI(title="PolicyLens")
+    app.add_middleware(RequestIdMiddleware)
+    install_error_handlers(app)
+    app.include_router(build_router(partial(check_health, settings), ingest, queries), prefix="/api/v1")
+    inngest.fast_api.serve(app, client, build_functions(client, rag, settings))
+    return app
+
+
+app = create_app(get_settings())

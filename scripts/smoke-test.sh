@@ -6,7 +6,7 @@ INNGEST_DEV=1 uv run python - <<'PY'
 from fastapi.testclient import TestClient
 import main
 client = TestClient(main.app)
-paths = ["/api/v1/health", "/api/health"]
+paths = ["/api/v1/health"]
 for p in paths:
     r = client.get(p)
     if r.status_code == 200:

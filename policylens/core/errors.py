@@ -8,17 +8,24 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from policylens.core.logging import request_id_var
+from policylens.domain.errors import ServiceError
 
 _CODES = {
     400: "bad_request",
     401: "unauthenticated",
     403: "forbidden",
     404: "not_found",
+    405: "method_not_allowed",
     409: "conflict",
     413: "payload_too_large",
+    415: "unsupported_media_type",
+    422: "validation_error",
     429: "rate_limited",
+    500: "internal_error",
     502: "upstream_error",
+    503: "unavailable",
 }
+_STATUS = {code: status for status, code in _CODES.items()}
 
 
 def envelope(code: str, message: str, status: int, details: Any = None) -> JSONResponse:
@@ -31,16 +38,26 @@ def envelope(code: str, message: str, status: int, details: Any = None) -> JSONR
     return response
 
 
+def _field(error: Any) -> str:
+    if error.get("type") == "json_invalid":
+        return "body"
+    loc = [str(part) for part in error.get("loc", ())]
+    return ".".join(loc[1:]) or (loc[0] if loc else "body")
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:
-        code = _CODES.get(exc.status_code, "error")
-        return envelope(code, str(exc.detail), exc.status_code)
+        return envelope(_CODES.get(exc.status_code, "error"), str(exc.detail), exc.status_code)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
-        fields = [{"field": ".".join(str(p) for p in e["loc"][1:]), "message": e["msg"]} for e in exc.errors()]
+        fields = [{"field": _field(e), "message": e.get("msg", "")} for e in exc.errors()]
         return envelope("validation_error", "The request is not valid.", 422, fields)
+
+    @app.exception_handler(ServiceError)
+    async def _service(_: Request, exc: ServiceError) -> JSONResponse:
+        return envelope(exc.code, exc.message, _STATUS.get(exc.code, 400))
 
 
 def internal_error_response() -> JSONResponse:

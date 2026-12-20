@@ -1,41 +1,41 @@
-import os
+"""PDF chunking and OpenAI embeddings. Configuration is passed in; nothing is read from the environment."""
 
-from dotenv import load_dotenv
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.readers.file import PDFReader
 from openai import OpenAI
 
-load_dotenv()
-
-EMBED_MODEL = os.getenv("EMBED_MODEL", "text-embedding-3-small")
-EMBED_DIM = int(os.getenv("EMBED_DIM", "1536"))
 EMBED_BATCH_SIZE = 100
 
-_client: OpenAI | None = None
-_splitter = SentenceSplitter(chunk_size=1000, chunk_overlap=200)
+
+class PdfChunker:
+    def __init__(self, chunk_size: int = 1000, chunk_overlap: int = 200) -> None:
+        self._splitter = SentenceSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+
+    def chunk(self, path: str) -> list[str]:
+        docs = PDFReader().load_data(file=path)
+        chunks: list[str] = []
+        for doc in docs:
+            text = doc.text
+            if text and text.strip():
+                chunks.extend(self._splitter.split_text(text))
+        return chunks
 
 
-def load_and_chunk_pdf(path: str) -> list[str]:
-    docs = PDFReader().load_data(file=path)
-    texts = [d.text for d in docs if d.text and d.text.strip()]
-    chunks = []
-    for text in texts:
-        chunks.extend(_splitter.split_text(text))
-    return chunks
+class OpenAIEmbedder:
+    def __init__(self, model: str, api_key: str | None) -> None:
+        self._model = model
+        self._api_key = api_key
+        self._client: OpenAI | None = None
 
+    def _openai(self) -> OpenAI:
+        if self._client is None:
+            self._client = OpenAI(api_key=self._api_key, timeout=30.0, max_retries=3)
+        return self._client
 
-def _openai() -> OpenAI:
-    global _client
-    if _client is None:
-        _client = OpenAI(timeout=30.0, max_retries=3)
-    return _client
-
-
-def embed_texts(texts: list[str]) -> list[list[float]]:
-    client = _openai()
-    vectors: list[list[float]] = []
-    for start in range(0, len(texts), EMBED_BATCH_SIZE):
-        batch = texts[start : start + EMBED_BATCH_SIZE]
-        res = client.embeddings.create(model=EMBED_MODEL, input=batch)
-        vectors.extend(item.embedding for item in res.data)
-    return vectors
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        client = self._openai()
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), EMBED_BATCH_SIZE):
+            res = client.embeddings.create(model=self._model, input=texts[start : start + EMBED_BATCH_SIZE])
+            vectors.extend(item.embedding for item in res.data)
+        return vectors
