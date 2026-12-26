@@ -6,7 +6,7 @@
       "id": "0.1",
       "phase": 0,
       "title": "Backend restructure",
-      "description": "Move the backend into a layered package (api → services → repositories → adapters) with settings from environment, /api/v1 prefix, structured JSON logs with request IDs and one error envelope. Existing ingest and query behaviour keeps working.",
+      "description": "Move the backend into a layered package (api \u2192 services \u2192 repositories \u2192 adapters) with settings from environment, /api/v1 prefix, structured JSON logs with request IDs and one error envelope. Existing ingest and query behaviour keeps working.",
       "risk": "medium",
       "depends_on": [],
       "acceptance": [
@@ -20,7 +20,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "Passed on the third evaluation this run. Open minors: production INNGEST_API_BASE default points at the dev server and run-status calls send no auth; malformed numeric settings aren't validated; no request body cap before multipart spooling; /api/inngest uses the SDK's error format; upload_dir resolves against the working directory."
+      "notes": "Passed on the third evaluation this run. Open minors: production INNGEST_API_BASE default points at the dev server and run-status calls send no auth; malformed numeric settings aren't validated; no request body cap before multipart spooling; /api/inngest uses the SDK's error format; upload_dir resolves against the working directory.",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "0.2",
@@ -41,7 +43,9 @@
       "attempts": 1,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "Run 2026-12-20: all three acceptance criteria held in every evaluation; 3 evaluations FAILed on per-user isolation in the schema: (1) child rows could reference another user's policy (fixed with composite FKs), (2) UPDATEs could move messages/conversations across users (fixed with immutable-owner triggers), (3) policy_fields.policy_id and sessions/auth_tokens/oauth_accounts/consents user_id were still mutable, and feedback/policy_fields lacked updated_at (fixed in f4f0e4a with tests, CI green). Needs a fresh evaluation at f4f0e4a or later. Known minor: without Docker, object storage is moto, not MinIO (ADR 0003); Compose path untested here (no Docker). Evaluator minors (2026-12-20 23:20): PG_PORT ignored on the Docker Compose path; only Postgres can move ports; health returns 200 when degraded."
+      "notes": "Run 2026-12-20: all three acceptance criteria held in every evaluation; 3 evaluations FAILed on per-user isolation in the schema: (1) child rows could reference another user's policy (fixed with composite FKs), (2) UPDATEs could move messages/conversations across users (fixed with immutable-owner triggers), (3) policy_fields.policy_id and sessions/auth_tokens/oauth_accounts/consents user_id were still mutable, and feedback/policy_fields lacked updated_at (fixed in f4f0e4a with tests, CI green). Needs a fresh evaluation at f4f0e4a or later. Known minor: without Docker, object storage is moto, not MinIO (ADR 0003); Compose path untested here (no Docker). Evaluator minors (2026-12-20 23:20): PG_PORT ignored on the Docker Compose path; only Postgres can move ports; health returns 200 when degraded.",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "0.3",
@@ -62,7 +66,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "0.4",
@@ -82,7 +88,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "Evaluator minors to pick up in later UI features: no client timeout/cancel on Ask and Upload POSTs; raw parser text and no request-id Details in error copy; ingested:0 shown as success instead of the 'couldn't read this file' empty state; Upload Retry silent after the file is cleared; theme not synced across tabs; ThemeSwitch animates colours and --motion-emphasis spring not encoded; useAsk copies server data into local state and sets state during render."
+      "notes": "Evaluator minors to pick up in later UI features: no client timeout/cancel on Ask and Upload POSTs; raw parser text and no request-id Details in error copy; ingested:0 shown as success instead of the 'couldn't read this file' empty state; Upload Retry silent after the file is cleared; theme not synced across tabs; ThemeSwitch animates colours and --motion-emphasis spring not encoded; useAsk copies server data into local state and sets state during render.",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "0.5",
@@ -103,7 +111,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "0.6",
@@ -125,7 +135,35 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
+    },
+    {
+      "id": "1.0",
+      "phase": 1,
+      "title": "Anonymous sessions (no accounts in the MVP)",
+      "description": "No sign-in or sign-up. On first visit the API creates an anonymous session: a random 256-bit token in an httpOnly, Secure, SameSite=Lax cookie, stored only as a hash server-side. Every resource is owned by a session and every query is scoped to it server-side. Anonymous data is deleted after 7 days, and the visitor can delete everything now. Per-session and per-IP limits protect cost.",
+      "risk": "critical",
+      "depends_on": [
+        "0.2"
+      ],
+      "acceptance": [
+        "Opening the app with no cookie creates a session and the app works without any sign-in screen",
+        "Session B gets 404 for session A's policy, document, conversation and chunks on every endpoint (test)",
+        "Requests without a valid session cookie to /api/v1 resources return 401; the token never appears in logs, URLs or client storage",
+        "A sweep deletes files, vectors, rows and caches of sessions older than 7 days (test), and 'Delete my data' removes everything for the session immediately",
+        "Uploads and questions are rate limited per session and per IP (429 with Retry-After), and a session is capped at 3 policies",
+        "The UI says plainly: no account needed, files are deleted after 7 days, data is private to this browser"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.1",
@@ -149,7 +187,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.2",
@@ -158,7 +198,7 @@
       "description": "Signed, single-use verification link that expires in 24 hours, required before the first upload, with resend.",
       "risk": "high",
       "depends_on": [
-        "1.1"
+        "1.0"
       ],
       "acceptance": [
         "An unverified user cannot upload and sees a clear prompt to verify",
@@ -170,7 +210,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.3",
@@ -179,7 +221,7 @@
       "description": "Forgot-password flow with a signed single-use link that expires in 30 minutes; a reset revokes all other sessions.",
       "risk": "critical",
       "depends_on": [
-        "1.1"
+        "1.0"
       ],
       "acceptance": [
         "Requesting a reset for an unknown email looks identical to a known one",
@@ -191,7 +233,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.4",
@@ -200,7 +244,7 @@
       "description": "Google OAuth with state and PKCE through the adapter (simulated when keys are missing); accounts with the same email link only after verification.",
       "risk": "critical",
       "depends_on": [
-        "1.1",
+        "1.0",
         "0.3"
       ],
       "acceptance": [
@@ -213,7 +257,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.5",
@@ -222,7 +268,7 @@
       "description": "Per-IP and per-account rate limits on sign-in, sign-up and reset; cooldown after 10 failed sign-ins in 15 minutes; list sessions and sign out other devices.",
       "risk": "critical",
       "depends_on": [
-        "1.1"
+        "1.0"
       ],
       "acceptance": [
         "The 11th failed sign-in within 15 minutes triggers a cooldown",
@@ -234,7 +280,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.6",
@@ -243,7 +291,7 @@
       "description": "Sign in, sign up, verify and reset screens per UI_DESIGN.md 5.2 with React Hook Form + Zod.",
       "risk": "high",
       "depends_on": [
-        "1.1",
+        "1.0",
         "0.5"
       ],
       "acceptance": [
@@ -256,7 +304,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.7",
@@ -277,7 +327,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.8",
@@ -286,7 +338,7 @@
       "description": "Create, list (cursor pagination), get, rename and delete policies, always scoped to the signed-in user, with audit log entries.",
       "risk": "critical",
       "depends_on": [
-        "1.1"
+        "1.0"
       ],
       "acceptance": [
         "User B gets 404 for user A's policy on every endpoint",
@@ -298,7 +350,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.9",
@@ -320,7 +374,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.10",
@@ -342,7 +398,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.11",
@@ -364,7 +422,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.12",
@@ -385,7 +445,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.13",
@@ -406,7 +468,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.14",
@@ -428,7 +492,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.15",
@@ -451,7 +517,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.16",
@@ -471,7 +539,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.17",
@@ -494,7 +564,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.18",
@@ -515,7 +587,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.19",
@@ -537,7 +611,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     },
     {
       "id": "1.20",
@@ -559,7 +635,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.21",
@@ -579,7 +657,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "1.22",
@@ -601,7 +681,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "2.1",
@@ -621,7 +703,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "2.2",
@@ -642,7 +726,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "2.3",
@@ -663,7 +749,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "2.4",
@@ -683,7 +771,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "2.5",
@@ -703,7 +793,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "3.1",
@@ -724,7 +816,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "3.2",
@@ -745,7 +839,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "3.3",
@@ -765,7 +861,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "3.4",
@@ -785,7 +883,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "3.5",
@@ -806,7 +906,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "4.1",
@@ -826,7 +928,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "4.2",
@@ -847,7 +951,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "4.3",
@@ -867,7 +973,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "4.4",
@@ -888,7 +996,9 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
     },
     {
       "id": "4.5",
@@ -916,7 +1026,49 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": ""
+      "notes": "",
+      "mvp": false,
+      "deferred": true
+    },
+    {
+      "id": "M.1",
+      "phase": 1,
+      "title": "MVP verification",
+      "description": "End-to-end walkthrough of the MVP journey, one audit pass and mutation testing on critical modules.",
+      "risk": "high",
+      "depends_on": [
+        "0.3",
+        "0.5",
+        "0.6",
+        "1.0",
+        "1.10",
+        "1.11",
+        "1.13",
+        "1.14",
+        "1.15",
+        "1.16",
+        "1.17",
+        "1.18",
+        "1.19",
+        "1.8",
+        "1.9"
+      ],
+      "acceptance": [
+        "A fresh visitor can upload a synthetic policy, watch it process, see the summary card, ask a coverage question, get a streamed verdict with citations, and open a citation highlighted in the viewer, on desktop and mobile in both themes",
+        "Two browsers never see each other's data",
+        "Medical-advice and emergency guards work in the walkthrough",
+        "Both axiom audits have no critical findings; mutation score at least 80% on session scoping, retrieval filtering and guardrails",
+        "CI green; tag mvp-done"
+      ],
+      "passes": false,
+      "evidence": "",
+      "attempts": 0,
+      "blocked": false,
+      "blocked_reason": "",
+      "notes": "",
+      "mvp": true,
+      "deferred": false
     }
-  ]
+  ],
+  "mvp_plan": "MVP first (owner decision 2026-12-26): build only features with mvp=true. No accounts in the MVP: anonymous sessions (1.0) replace 1.1-1.7, which stay deferred to v2. Deferred features are not deleted or changed."
 }

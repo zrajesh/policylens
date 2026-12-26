@@ -22,6 +22,14 @@ Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; nee
 - End of each phase: axiom audits, mutation testing on critical modules, preview walkthrough,
   tag `phase-N-done`.
 
+## MVP first (owner decision 2026-12-26)
+
+Only features marked `"mvp": true` in `features.json` are built now: anonymous sessions (no accounts),
+upload, ingestion, processing status, summary card, home and policy screens, streamed cited answers,
+conversations, Ask screen, document viewer, guardrails, CI, and a final MVP verification (M.1).
+Everything else is deferred to v2 (kept, not changed). When M.1 passes, Status becomes `MVP DONE` and
+runs stop until the owner resumes v2. See docs/decisions/0001-mvp-anonymous-sessions.md.
+
 ## Phases
 
 Details and acceptance criteria are in `features.json`.
