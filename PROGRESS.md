@@ -1,8 +1,8 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-26T16:12Z
-Last run: 2026-12-26T15:45Z
+Lock:
+Last run: 2026-12-26T17:15Z
 No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
@@ -52,6 +52,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-26 10:10 | 0.3, 0.5 | 0.3: evaluations 1 and 2 FAIL, findings fixed in cd3a01b and 74efe97; evaluation 3 PASS (the PASS another run recorded in c66a24c is the one kept). 0.5: built (08f6ae8, CI green), evaluation 1 FAIL on the rail overflowing short viewports; findings in features.json notes. The run stopped early: a concurrent run took the lock at 10:41Z. |
 | 2026-12-26 10:41 | 0.3, 0.5, 1.0 | 0.3 PASS (evaluator). 0.5 evaluation 2 FAIL (tab bar hidden while focused, no way into the app from '/'); both fixed along with the rail overflow from evaluation 1, attempts 1, re-evaluate next. 1.0 built (anonymous sessions, Delete my data, sweep, limits, ids-only job queue); evaluation 1 FAIL (Inngest kept user content), fixed; evaluation 2 PASS. |
 | 2026-12-26 15:11 | 0.5, 0.6, 1.8 | 0.5 PASS (evaluator, evaluation 3). 0.6: deliberate red runs shown and reverted (7f3d428/4f372e7 failing test, 52c7975/8fb47c6 bundle budget); PASS (evaluator). 1.8 built (migration 0004, policies API, ADR 0007); evaluation 1 FAIL (forged cursor 500, answers kept after policy delete), fixed; evaluation 2 FAIL (answer generated during a delete survived), fixed in 8387f87; attempts 1, re-evaluate next. Note: pushing 1.8's failing acceptance tests ahead of the code made main red once (b6df462). |
+| 2026-12-26 16:10 | 1.8, 1.9 | 1.8 PASS (evaluator, evaluation 3, at cfb60f6); its minor cap-message finding fixed in 1f73185. 1.9 built (acceptance tests 1713d57, migration 0005, direct upload with signed PUT links, storage simulator at /_sim/storage, ADR 0008; the API no longer accepts file bytes). Evaluation 1 FAIL (checked file could be overwritten through the still-valid link; failed uploads held slots), fixed; evaluation 2 FAIL (lost complete response deleted a kept policy; one unreadable extra document lifted the cap; lost creates held slots), fixed in d7a5fcf/20ef63f, CI green; attempts 1, re-evaluate next. |
 
 ## Blockers
 

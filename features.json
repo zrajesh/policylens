@@ -371,10 +371,10 @@
       ],
       "passes": false,
       "evidence": "",
-      "attempts": 0,
+      "attempts": 1,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Evaluation 1 FAIL (2026-12-26, at c87adff). Important: (1) the signed PUT link still worked after complete, so a checked file could be swapped for unchecked bytes before ingestion read it; (2) failed or abandoned uploads (offline during the PUT, lost responses, closed tab) left empty 'processing' policies holding slots until the session was locked out. Fixed in 8cf0a79, a890602, 8e2fcd3: checked bytes copied to a documents/<user>/ key no link can write, ingestion re-checks the hash, failed/expired uploads free their slot, the app reuses a policy it couldn't delete. | Evaluation 2 FAIL (2026-12-26, at 8e2fcd3). Both fixes held; new important findings: (1) a lost complete response made the app delete the kept, indexed policy on Retry and report a duplicate; (2) one unreadable extra document marked a policy with a ready document as failed, lifting the cap; (3) lost create responses still left empty policies holding slots. Fixed in d7a5fcf and 20ef63f (CI run 51980494229 green): policy status derived from all its documents, empty policies stop holding a slot after 10 minutes, the app undoes only definite 4xx refusals and resumes an unknown outcome (complete again, or PUT again), and never deletes a policy holding the file; regression tests in tests/test_regressions_1_9.py and e2e/upload.spec.ts. Minors left: no per-file progress bar or cancel; the duplicate message doesn't name its policy; GET /session counts expired uploads until the next cap check; on mobile the warning icon wraps; after a run-status poll timeout Retry uploads again. Re-evaluate at 20ef63f or later in the next run.",
       "mvp": true,
       "deferred": false
     },
