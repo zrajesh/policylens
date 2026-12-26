@@ -100,11 +100,14 @@ test('dropping offline during the upload, again and again, never uses up the pol
     buffer: unique('Day care procedures are covered.'),
   })
   await page.getByRole('button', { name: 'Read policy' }).click()
-  for (let i = 0; i < 3; i += 1) {
+  async function backOnlineAndRetry() {
     await expect(page.getByRole('alert')).toContainText("We couldn't upload the file")
     await context.setOffline(false)
     await page.getByRole('button', { name: 'Retry' }).click()
   }
+  await backOnlineAndRetry()
+  await backOnlineAndRetry()
+  await backOnlineAndRetry()
   await expect(page.getByText(/sections from flaky\.pdf/)).toBeVisible({ timeout: 30_000 })
   const session = await page.request.get('/api/v1/session')
   expect(((await session.json()) as { policy_count: number }).policy_count).toBe(1)
