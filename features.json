@@ -398,7 +398,7 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Not started on main (1.9 not passing). A draft built and tested off main on 2026-12-26 (all 8 acceptance tests and the full suite green) was not kept; its design, to rebuild quickly: services/structure.py (pure: headings Definitions/Coverage/Exclusions/Waiting Periods/Claims Procedure/Schedule, clauses like 4.2, 300-800 token chunks never across a section, tables whole plus text rows, context line 'From the X section of <file>, clause N', glossary from Definitions with terms per chunk); services/ingestion.py Ingestor(scanner, parser, bulk embeddings, store): statuses scanning/parsing/indexing, delete the document's chunks then upsert with ids uuid5(document, position), payload user_id/policy_id/document_id/version/section/clause_id/clause_ids/page_start/page_end/pages/chunk_hash/context/terms/text; failures UNSAFE (not retryable), PARSE_FAILED/UNREADABLE/INDEX_FAILED (retryable); POST /documents/{id}/retry (202, event_id null when not failed, 409 not_retryable, cap re-checked); Inngest rate limit keyed on event.data.ingest_key (document id from complete, fresh key per retry) and concurrency 1 per document; RagService loses its chunker; adapters/documents.py removed.",
       "mvp": true,
       "deferred": false
     },

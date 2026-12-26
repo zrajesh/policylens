@@ -1,9 +1,9 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-26T18:11Z
-Last run: 2026-12-26T17:15Z
-No-progress runs: 0
+Lock:
+Last run: 2026-12-26T18:57Z
+No-progress runs: 1
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
 `DONE` (everything verified). A change to `WAITING` or `DONE` on `main` opens a notice issue.
@@ -37,7 +37,7 @@ Details and acceptance criteria are in `features.json`.
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | done for the MVP (0.1 to 0.6 pass) |
-| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0 passes; 1.8 built, re-evaluate next) |
+| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0 and 1.8 pass; 1.9 attempts 2, fixed but not re-evaluated) |
 | 2 | Quality: hybrid + rerank, exclusion-aware retrieval, semantic cache, tracing and redaction, feedback | not started |
 | 3 | Claims: claim readiness, bill check, compare, Hindi, ops console | not started |
 | 4 | Launch readiness: notifications, security hardening, load tests, deployment configuration, final verification | not started |
@@ -53,9 +53,13 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-26 10:41 | 0.3, 0.5, 1.0 | 0.3 PASS (evaluator). 0.5 evaluation 2 FAIL (tab bar hidden while focused, no way into the app from '/'); both fixed along with the rail overflow from evaluation 1, attempts 1, re-evaluate next. 1.0 built (anonymous sessions, Delete my data, sweep, limits, ids-only job queue); evaluation 1 FAIL (Inngest kept user content), fixed; evaluation 2 PASS. |
 | 2026-12-26 15:11 | 0.5, 0.6, 1.8 | 0.5 PASS (evaluator, evaluation 3). 0.6: deliberate red runs shown and reverted (7f3d428/4f372e7 failing test, 52c7975/8fb47c6 bundle budget); PASS (evaluator). 1.8 built (migration 0004, policies API, ADR 0007); evaluation 1 FAIL (forged cursor 500, answers kept after policy delete), fixed; evaluation 2 FAIL (answer generated during a delete survived), fixed in 8387f87; attempts 1, re-evaluate next. Note: pushing 1.8's failing acceptance tests ahead of the code made main red once (b6df462). |
 | 2026-12-26 16:10 | 1.8, 1.9 | 1.8 PASS (evaluator, evaluation 3, at cfb60f6); its minor cap-message finding fixed in 1f73185. 1.9 built (acceptance tests 1713d57, migration 0005, direct upload with signed PUT links, storage simulator at /_sim/storage, ADR 0008; the API no longer accepts file bytes). Evaluation 1 FAIL (checked file could be overwritten through the still-valid link; failed uploads held slots), fixed; evaluation 2 FAIL (lost complete response deleted a kept policy; one unreadable extra document lifted the cap; lost creates held slots), fixed in d7a5fcf/20ef63f, CI green; attempts 1, re-evaluate next. |
+| 2026-12-26 18:10 | 1.9 | 1.9 evaluation 3 FAIL (a lost complete response, then a different file, renamed, reused or deleted the kept policy; a storage error cleaning up left a kept document unqueued), fixed in aaeb567/f49e406 (plus purge by prefix); evaluation 4 FAIL (complete read an upload of any size into memory; a stalled upload never timed out), fixed in 9e5fb9e and its parents, CI green, not re-evaluated. Second failed evaluation this run: attempts 2. No other feature workable (all depend on 1.9). A 1.10 draft built off main was not kept (design in its notes). |
 
 ## Blockers
 
 - 2026-12-26: two build runs worked at once. The 10:10Z run's lock was removed by the owner's commit cac7584 (10:41Z,
   README note, which rewrote PROGRESS.md), so the 10:41Z run found `Lock:` empty and took it (e5be82e). Both evaluated 0.3.
   When editing PROGRESS.md by hand during a run, keep the `Lock:` line as it is.
+- 2026-12-26: 1.9 (direct upload) has failed in two runs (attempts 2). By the build rules the next run marks it blocked, and every
+  remaining MVP feature depends on it, so the build then stalls. Every finding so far is fixed (latest at 9e5fb9e, CI green) and
+  only needs a fresh evaluation. Owner: to let the build go on, reset 1.9's `attempts` to 1 (or clear `blocked`) before the next run.
