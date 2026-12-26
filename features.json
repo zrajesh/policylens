@@ -6,7 +6,7 @@
       "id": "0.1",
       "phase": 0,
       "title": "Backend restructure",
-      "description": "Move the backend into a layered package (api \u2192 services \u2192 repositories \u2192 adapters) with settings from environment, /api/v1 prefix, structured JSON logs with request IDs and one error envelope. Existing ingest and query behaviour keeps working.",
+      "description": "Move the backend into a layered package (api → services → repositories → adapters) with settings from environment, /api/v1 prefix, structured JSON logs with request IDs and one error envelope. Existing ingest and query behaviour keeps working.",
       "risk": "medium",
       "depends_on": [],
       "acceptance": [
@@ -61,12 +61,12 @@
         "Each adapter has a timeout of at most 2 s on the request path and 3 retries with backoff and jitter",
         "Switching provider is a configuration change only, shown by a test"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Independent evaluator PASS at e5be82e (2026-12-26): with no keys, init.sh, ruff, mypy and 218 tests green; all 8 capabilities on simulators; upload and cited answer through Inngest; request-path calls cut at 2.00 s with a degraded fallback; 503s get 3 jittered retries; provider switch is an env change; acceptance tests failed at cf98d9f; CI green.",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Evaluator minors (2026-12-26): a hung request-path call gets 2 attempts within the 2 s budget (fast transient errors get 3 retries); malware adapter lets a non-list FoundViruses raise TypeError instead of UpstreamUnavailable; Cohere reranker accepts a NaN score; request-path embed batches >100 texts get a 2 s deadline each; production requires Google OAuth keys though OAuth is deferred in the MVP; acceptance test body adjusted in cbe6738.",
       "mvp": true,
       "deferred": false
     },
