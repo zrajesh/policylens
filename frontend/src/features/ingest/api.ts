@@ -114,6 +114,12 @@ export async function uploadPdf(file: File, leftover: Leftover = noLeftover()): 
       return resumed
     }
   }
+  if (leftover.ticket && leftover.sha256 !== sha256) {
+    // A different file, while the earlier one's outcome is unknown: its policy may already hold that
+    // file, so it is left alone (never renamed, reused or deleted). The server stops counting it
+    // against the cap after 10 minutes if it turns out to be empty.
+    leftover.policyId = null
+  }
   leftover.ticket = null
   const policy = await policyFor(file, leftover)
   try {

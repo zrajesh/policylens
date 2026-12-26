@@ -138,3 +138,33 @@ test('a lost complete response never deletes the kept policy, and Retry finishes
   const listed = await page.request.get('/api/v1/policies')
   expect(((await listed.json()) as { items: { name: string }[] }).items).toEqual([expect.objectContaining({ name: 'net' })])
 })
+
+test('after a lost complete response, choosing a different file never touches the policy that kept the first', async ({ page, context }) => {
+  let lose = true
+  await page.route('**/api/v1/documents/*/complete', async (route) => {
+    if (!lose) return route.continue()
+    lose = false
+    await route.fetch() // the server keeps the first file...
+    await context.setOffline(true) // ...but the answer never arrives
+    return route.abort('internetdisconnected')
+  })
+  await page.goto('/policies')
+  const input = page.getByLabel('Policy PDF', { exact: true })
+  await input.setInputFiles({ name: 'first.pdf', mimeType: 'application/pdf', buffer: unique('Ambulance cover up to 2000 rupees.') })
+  await page.getByRole('button', { name: 'Read policy' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await context.setOffline(false)
+
+  // A file that isn't a PDF: refused, and the first policy stays.
+  await input.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('plain text') })
+  await page.getByRole('button', { name: 'Read policy' }).click()
+  await expect(page.getByRole('alert')).toContainText('PDF')
+  // Another PDF: a policy of its own, not merged into the first.
+  await input.setInputFiles({ name: 'second.pdf', mimeType: 'application/pdf', buffer: unique('Day care procedures are covered.') })
+  await page.getByRole('button', { name: 'Read policy' }).click()
+  await expect(page.getByText(/(Added|sections from) second\.pdf/)).toBeVisible({ timeout: 30_000 })
+
+  const listed = await page.request.get('/api/v1/policies')
+  const names = ((await listed.json()) as { items: { name: string }[] }).items.map(({ name }) => name).sort()
+  expect(names).toEqual(['first', 'second'])
+})

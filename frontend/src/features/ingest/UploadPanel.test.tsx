@@ -207,6 +207,50 @@ describe('UploadPanel direct upload', () => {
     expect(declared).toBe(1)
   })
 
+  it.each([
+    ['a non-PDF', new File(['plain text'], 'notes.txt', { type: 'text/plain' }), 422, /Only PDF files/],
+    ['another PDF', new File(['%PDF-1.7 another synthetic'], 'other-policy.pdf', { type: 'application/pdf' }), 202, /Added other-policy\.pdf|sections from/],
+  ])('after a lost complete response, choosing %s never renames, reuses or deletes the policy that may hold the first file', async (_, other, outcome, shown) => {
+    let lose = true
+    let created = 0
+    const touched: string[] = []
+    const declaredOn: string[] = []
+    server.use(
+      http.post('/api/v1/policies', () => {
+        created += 1
+        return HttpResponse.json({ id: `policy-${created}` }, { status: 201 })
+      }),
+      http.patch('/api/v1/policies/:id', ({ params }) => {
+        touched.push(`PATCH ${String(params.id)}`)
+        return HttpResponse.json({ id: String(params.id) })
+      }),
+      http.delete('/api/v1/policies/:id', ({ params }) => {
+        touched.push(`DELETE ${String(params.id)}`)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.post('/api/v1/policies/:id/documents', ({ params }) => {
+        declaredOn.push(String(params.id))
+        if (outcome === 422 && declaredOn.length > 1) {
+          return errorEnvelope(422, 'not_a_pdf', 'Only PDF files can be added. Choose the policy document as a PDF.')
+        }
+        return HttpResponse.json({ ...sampleTicket, policy_id: String(params.id) }, { status: 201 })
+      }),
+      http.post('/api/v1/documents/:id/complete', () =>
+        lose ? HttpResponse.error() : HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-2', document_id: 'document-1' }, { status: 202 }),
+      ),
+    )
+    await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t reach PolicyLens/)
+    lose = false
+    // As in a browser whose picker shows all files: the input's accept filter isn't applied.
+    const user = userEvent.setup({ applyAccept: false })
+    await user.upload(screen.getByLabelText('Policy PDF'), other)
+    await user.click(screen.getByRole('button', { name: 'Read policy' }))
+    expect(await screen.findByText(shown)).toBeInTheDocument()
+    expect(declaredOn).toEqual(['policy-1', 'policy-2'])
+    expect(touched.filter((t) => t.endsWith('policy-1'))).toEqual([])
+  })
+
   it('never deletes a policy that already holds the file it reports as a duplicate', async () => {
     const deleted: string[] = []
     server.use(
