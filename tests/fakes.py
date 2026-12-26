@@ -174,3 +174,91 @@ class FakeLLM(FakeProvider):
         self, messages: list[dict[str, str]], max_tokens: int = 1024, temperature: float = 0.2
     ) -> AsyncIterator[str]:
         yield self.reply
+
+
+class FakeSessionStore:
+    """Sessions in memory. `calls` records the order of purge steps; `fail_on` makes one step fail."""
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, AnonymousSession] = {}
+        self.users: dict[uuid.UUID, datetime] = {}
+        self.policies: dict[uuid.UUID, int] = {}
+        self.keys: dict[uuid.UUID, list[str]] = {}
+        self.calls: list[str] = []
+        self.created_hashes: list[str] = []
+
+    async def create(self, token_hash: str, expires_at: datetime) -> AnonymousSession:
+        now = expires_at - timedelta(days=7)
+        session = AnonymousSession(id=uuid.uuid4(), user_id=uuid.uuid4(), created_at=now, expires_at=expires_at)
+        self.sessions[token_hash] = session
+        self.users[session.user_id] = now
+        self.created_hashes.append(token_hash)
+        return session
+
+    async def find_live(self, token_hash: str, now: datetime) -> AnonymousSession | None:
+        found = self.sessions.get(token_hash)
+        return found if found and found.expires_at > now and found.user_id in self.users else None
+
+    async def policy_count(self, user_id: uuid.UUID) -> int:
+        return self.policies.get(user_id, 0)
+
+    async def user_exists(self, user_id: uuid.UUID) -> bool:
+        return user_id in self.users
+
+    async def session_ids(self, user_id: uuid.UUID) -> list[uuid.UUID]:
+        self.calls.append("session_ids")
+        return [s.id for s in self.sessions.values() if s.user_id == user_id]
+
+    async def storage_keys(self, user_id: uuid.UUID) -> list[str]:
+        self.calls.append("storage_keys")
+        return list(self.keys.get(user_id, []))
+
+    async def stale_users(self, created_before: datetime, now: datetime, limit: int) -> list[uuid.UUID]:
+        expired = {s.user_id for s in self.sessions.values() if s.expires_at <= now}
+        stale = [u for u, created in self.users.items() if created < created_before or u in expired]
+        return sorted(stale, key=lambda u: self.users[u])[:limit]
+
+    async def delete_user(self, user_id: uuid.UUID) -> None:
+        self.calls.append("delete_user")
+        self.users.pop(user_id, None)
+        self.keys.pop(user_id, None)
+        self.sessions = {h: s for h, s in self.sessions.items() if s.user_id != user_id}
+
+
+class FakeUploads:
+    def __init__(self, fail: bool = False) -> None:
+        self.deleted: list[str] = []
+        self.fail = fail
+
+    async def save(self, chunks: AsyncIterator[bytes], max_bytes: int) -> Path:
+        raise NotImplementedError
+
+    def read_head(self, path: Path, size: int) -> bytes:
+        raise NotImplementedError
+
+    def delete(self, path: Path) -> None:
+        raise NotImplementedError
+
+    def delete_key(self, storage_key: str) -> None:
+        if self.fail:
+            raise OSError("disk unavailable")
+        self.deleted.append(storage_key)
+
+
+class FakeVectors(FakeStore):
+    def __init__(self, fail: bool = False) -> None:
+        super().__init__()
+        self.fail = fail
+
+    async def delete_for_user(self, user_id: uuid.UUID) -> None:
+        if self.fail:
+            raise UpstreamUnavailable("vector store down")
+        await super().delete_for_user(user_id)
+
+
+class FakeCache:
+    def __init__(self) -> None:
+        self.forgotten: list[uuid.UUID] = []
+
+    async def forget(self, session_ids: Sequence[uuid.UUID]) -> None:
+        self.forgotten.extend(session_ids)

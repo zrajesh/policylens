@@ -30,10 +30,10 @@ def session_key(session_id: uuid.UUID) -> str:
     return f"s:{session_id}"
 
 
-def wait_message(action: str, seconds: int) -> str:
+def wait_message(reason: str, seconds: int) -> str:
     minutes = max(1, math.ceil(seconds / 60))
     unit = "minute" if minutes == 1 else "minutes"
-    return f"You've {action} a lot in a short time. Try again in {minutes} {unit}."
+    return f"{reason} Try again in {minutes} {unit}."
 
 
 class UsageLimits:
@@ -41,7 +41,7 @@ class UsageLimits:
         self._limiter = limiter
         self._limits = limits
 
-    async def _check(self, action: str, bucket: str, counters: list[tuple[str, int]]) -> None:
+    async def _check(self, reason: str, bucket: str, counters: list[tuple[str, int]]) -> None:
         waits = []
         for subject, limit in counters:
             decision = await self._limiter.hit(f"{subject}:{bucket}", limit, self._limits.window_s)
@@ -49,21 +49,23 @@ class UsageLimits:
                 waits.append(decision.retry_after_s)
         if waits:
             seconds = max(1, max(waits))
-            raise RateLimited(wait_message(action, seconds), retry_after_s=seconds)
+            raise RateLimited(wait_message(reason, seconds), retry_after_s=seconds)
 
     async def check_session_start(self, ip: str | None) -> None:
-        await self._check("started sessions", "sessions", [(ip_key(ip), self._limits.sessions_per_ip)])
+        await self._check(
+            "Too many new sessions from this network.", "sessions", [(ip_key(ip), self._limits.sessions_per_ip)]
+        )
 
     async def check_upload(self, session_id: uuid.UUID, ip: str | None) -> None:
         await self._check(
-            "uploaded",
+            "You've uploaded a lot in a short time.",
             "uploads",
             [(session_key(session_id), self._limits.uploads_per_session), (ip_key(ip), self._limits.uploads_per_ip)],
         )
 
     async def check_question(self, session_id: uuid.UUID, ip: str | None) -> None:
         await self._check(
-            "asked",
+            "You've asked a lot of questions in a short time.",
             "questions",
             [
                 (session_key(session_id), self._limits.questions_per_session),

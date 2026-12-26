@@ -1,0 +1,74 @@
+"""The Qdrant store on a real Qdrant: every point has an owner and every search is filtered by it."""
+
+import os
+import uuid
+from collections.abc import AsyncIterator
+
+import pytest
+from qdrant_client import AsyncQdrantClient
+
+from policylens.repositories.vectors import QdrantVectorStore
+
+pytestmark = pytest.mark.integration
+
+QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
+A, B = uuid.uuid4(), uuid.uuid4()
+PA1, PA2, PB = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+
+@pytest.fixture()
+async def store() -> AsyncIterator[QdrantVectorStore]:
+    name = f"{os.environ.get('QDRANT_COLLECTION', 'policylens_test')}_{uuid.uuid4().hex[:8]}"
+    yield QdrantVectorStore(QDRANT_URL, name, 2)
+    client = AsyncQdrantClient(url=QDRANT_URL)
+    try:
+        await client.delete_collection(name)
+    finally:
+        await client.close()
+
+
+def point(user: uuid.UUID, policy: uuid.UUID, text: str) -> dict[str, str]:
+    return {"user_id": str(user), "policy_id": str(policy), "document_id": str(uuid.uuid4()), "text": text}
+
+
+async def seed(store: QdrantVectorStore) -> None:
+    payloads = [point(A, PA1, "a1"), point(A, PA2, "a2"), point(B, PB, "b1")]
+    await store.upsert([str(uuid.uuid4()) for _ in payloads], [[1.0, 0.0], [0.9, 0.1], [1.0, 0.0]], payloads)
+
+
+async def test_search_returns_only_the_owners_points(store: QdrantVectorStore) -> None:
+    await seed(store)
+    assert {p["text"] for p in await store.search([1.0, 0.0], 10, user_id=A)} == {"a1", "a2"}
+    assert {p["text"] for p in await store.search([1.0, 0.0], 10, user_id=B)} == {"b1"}
+    assert await store.search([1.0, 0.0], 10, user_id=uuid.uuid4()) == []
+
+
+async def test_search_can_be_narrowed_to_a_policy_of_the_owner(store: QdrantVectorStore) -> None:
+    await seed(store)
+    assert [p["text"] for p in await store.search([1.0, 0.0], 10, user_id=A, policy_id=PA2)] == ["a2"]
+    # Another user's policy id gives nothing, even combined with a real owner.
+    assert await store.search([1.0, 0.0], 10, user_id=A, policy_id=PB) == []
+
+
+async def test_delete_for_user_removes_only_that_users_points(store: QdrantVectorStore) -> None:
+    await seed(store)
+    await store.delete_for_user(A)
+    await store.delete_for_user(A)  # idempotent
+    assert await store.search([1.0, 0.0], 10, user_id=A) == []
+    assert [p["text"] for p in await store.search([1.0, 0.0], 10, user_id=B)] == ["b1"]
+
+
+async def test_owner_fields_are_indexed(store: QdrantVectorStore) -> None:
+    await seed(store)
+    client = AsyncQdrantClient(url=QDRANT_URL)
+    try:
+        info = await client.get_collection(store._collection)
+    finally:
+        await client.close()
+    assert {"user_id", "policy_id", "document_id"} <= set(info.payload_schema)
+
+
+async def test_an_existing_collection_gets_its_indexes_too(store: QdrantVectorStore) -> None:
+    await seed(store)
+    again = QdrantVectorStore(QDRANT_URL, store._collection, 2)
+    assert {p["text"] for p in await again.search([1.0, 0.0], 10, user_id=A)} == {"a1", "a2"}
