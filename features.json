@@ -347,10 +347,10 @@
       ],
       "passes": false,
       "evidence": "",
-      "attempts": 0,
+      "attempts": 1,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Evaluation 1 FAIL (2026-12-26, at 9ee95b3). Important: (1) forged but well-formed cursors (wrong types, out-of-range times) gave 500 instead of 422; (2) deleting a policy left answers built from it readable via GET /runs and in messages. Both fixed in b3b5434 with regression tests 93b2f88. | Evaluation 2 FAIL (2026-12-26, at 93b2f88). All three criteria held over HTTP (cross-session 404s, cursor walk stable under inserts and ties, 39 forged cursor shapes never 500, audit rows with the request id, cap held under concurrency, delete removes vectors/file/rows). Important: an answer still being generated when its policy is deleted was stored afterwards and stayed readable. Fixed in 8387f87 (share lock on cited policies when storing an answer; regression tests 066f6ca, which fail without the fix). Also fixed: an unqueued upload left a policy.create audit entry. Minors left: answers stored before b3b5434 lack policy_ids (dev data only); POST /policies leaves an empty policy in status 'processing'; the 409 policy_limit_reached message still tells people to delete all their data though deleting one policy frees a slot; no JSON body cap; audit stores the client-sent X-Request-ID (safe characters only); no idempotency key on create; session purge writes no policy.delete entries. After two failed evaluations: attempts 1, re-evaluate at 8387f87 or later in the next run.",
       "mvp": true,
       "deferred": false
     },
