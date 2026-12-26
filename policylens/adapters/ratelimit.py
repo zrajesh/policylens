@@ -35,11 +35,13 @@ class RedisRateLimiter:
         name = f"{PREFIX}:{key}"
         try:
             async with asyncio.timeout(self._timeout_s):
+                # SET NX EX starts a window only when none is open; INCR keeps its expiry. One MULTI, and
+                # no Redis 7-only flags, so any Redis-compatible store works.
                 async with self._redis.pipeline(transaction=True) as pipe:
+                    pipe.set(name, 0, ex=window_s, nx=True)
                     pipe.incr(name)
-                    pipe.expire(name, window_s, nx=True)
                     pipe.ttl(name)
-                    count, _, ttl = await pipe.execute()
+                    _, count, ttl = await pipe.execute()
         except (RedisError, OSError, TimeoutError) as exc:
             log.warning("rate limiter unavailable; allowing the request", extra={"error_type": type(exc).__name__})
             return RateDecision(allowed=True)

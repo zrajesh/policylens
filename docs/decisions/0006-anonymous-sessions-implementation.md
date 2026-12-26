@@ -72,7 +72,7 @@ Status: accepted (feature 1.0). Builds on [0001](0001-mvp-anonymous-sessions.md)
   and deletion on one session; an orphan-file sweep can close it when files move to object storage.
 
 ## Rate limits
-- A `RateLimiter` port with a Redis fixed window (`INCR` + `EXPIRE NX` + `TTL` in one transaction,
+- A `RateLimiter` port with a Redis fixed window (`SET NX EX` + `INCR` + `TTL` in one transaction, which works on any Redis version,
   0.5 s timeout) and an in-memory version for unit tests. Keys are `pl:rl:s:{session_id}:{bucket}` or
   `pl:rl:ip:{sha256(ip)}:{bucket}`, never a raw IP or token. The sha256 of an IPv4 address is
   pseudonymous rather than anonymous; the counters expire with their window.
