@@ -36,7 +36,8 @@ def _runs(ci: dict[str, Any], job: str) -> str:
 
 def test_runs_on_every_push_to_main(ci: dict[str, Any]) -> None:
     # PyYAML reads the bare key `on` as True.
-    triggers = ci.get("on", ci.get(True))
+    raw: dict[Any, Any] = ci
+    triggers = raw["on"] if "on" in raw else raw[True]
     assert triggers["push"]["branches"] == ["main"]
 
 
