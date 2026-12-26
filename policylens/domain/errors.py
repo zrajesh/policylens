@@ -13,6 +13,12 @@ class InvalidInput(ServiceError):
     code = "bad_request"
 
 
+class ValidationFailed(ServiceError):
+    """Input that is well formed but not acceptable, answered like a request validation error (422)."""
+
+    code = "validation_error"
+
+
 class PayloadTooLarge(ServiceError):
     code = "payload_too_large"
 

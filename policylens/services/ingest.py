@@ -9,6 +9,7 @@ from policylens.domain.errors import InvalidInput
 from policylens.domain.models import AnonymousSession, UploadAccepted
 from policylens.domain.ports import JobQueue, PolicyStore, UploadStore
 from policylens.services.limits import UsageLimits
+from policylens.services.policies import name_from_file
 
 INGEST_EVENT = "rag/ingest_pdf"
 _PDF_MAGIC = b"%PDF-"
@@ -53,7 +54,13 @@ class IngestService:
         self._policy_limit = policy_limit
 
     async def submit(
-        self, session: AnonymousSession, ip: str | None, filename: str | None, content: AsyncIterator[bytes]
+        self,
+        session: AnonymousSession,
+        ip: str | None,
+        filename: str | None,
+        content: AsyncIterator[bytes],
+        *,
+        request_id: str | None = None,
     ) -> UploadAccepted:
         name = PurePath(filename or "document.pdf").name
         if not name.lower().endswith(".pdf"):
@@ -74,6 +81,8 @@ class IngestService:
                 sha256=sha256,
                 filename=display_name(name),
                 limit=self._policy_limit,
+                name=name_from_file(display_name(name)),
+                request_id=request_id,
             )
             try:
                 # Only ids: Inngest keeps event data beyond the reach of "Delete my data" and the sweep.

@@ -16,11 +16,14 @@ from policylens.domain.models import (
     OwnedConversation,
     OwnedDocument,
     OwnedPolicy,
+    PageKey,
     ParsedDocument,
+    PolicyView,
     Ranked,
     RateDecision,
     RunState,
     ScanResult,
+    StoredFile,
     StoredQuestion,
 )
 from policylens.domain.policy import RetryPolicy
@@ -123,16 +126,53 @@ class PolicyStore(Protocol):
         ...
 
     async def add_policy_with_document(
-        self, user_id: uuid.UUID, *, storage_key: str, sha256: str, filename: str, limit: int
+        self,
+        user_id: uuid.UUID,
+        *,
+        storage_key: str,
+        sha256: str,
+        filename: str,
+        limit: int,
+        name: str | None = None,
+        request_id: str | None = None,
     ) -> NewUpload:
-        """Insert and commit a policy and its wording document for `user_id`, holding a lock on the user
-        so at most `limit` policies that haven't failed exist. Raises PolicyLimitReached, or
-        DuplicateDocument when the user already has a document with this sha256 that hasn't failed.
-        Committed before its job is queued, so the job always finds the rows."""
+        """Insert and commit a policy named `name` (or the default name) and its wording document for `user_id`, with a
+        policy.create audit entry, holding a lock on the user so at most `limit` policies that haven't
+        failed exist. Raises PolicyLimitReached, or DuplicateDocument when the user already has a
+        document with this sha256 that hasn't failed. Committed before its job is queued, so the job
+        always finds the rows."""
         ...
 
     async def remove_upload(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
         """Undo add_policy_with_document (the document goes with its policy) when queueing failed."""
+        ...
+
+
+class PolicyLibrary(Protocol):
+    """The policies API's view of the policies table. Every method takes the owner, and a policy that
+    belongs to someone else is treated exactly like one that does not exist. Every mutation writes its
+    audit entry (actor, action, policy id, request id; never a name) in the same transaction."""
+
+    async def create(self, user_id: uuid.UUID, *, name: str, limit: int, request_id: str | None) -> PolicyView:
+        """Raises PolicyLimitReached when the user already has `limit` policies that haven't failed."""
+        ...
+
+    async def page(self, user_id: uuid.UUID, *, after: PageKey | None, size: int) -> list[PolicyView]:
+        """Up to `size` of the user's policies older than `after`, newest first by (created_at, id)."""
+        ...
+
+    async def get(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> PolicyView | None: ...
+
+    async def rename(
+        self, user_id: uuid.UUID, policy_id: uuid.UUID, *, name: str, request_id: str | None
+    ) -> PolicyView | None: ...
+
+    async def files(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> list[StoredFile] | None:
+        """The stored files of the policy's documents, or None when the policy isn't the user's."""
+        ...
+
+    async def delete(self, user_id: uuid.UUID, policy_id: uuid.UUID, *, request_id: str | None) -> bool:
+        """Delete the policy and its documents (cascade). False when it isn't the user's."""
         ...
 
 

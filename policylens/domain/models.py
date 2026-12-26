@@ -104,6 +104,35 @@ class OwnedPolicy(BaseModel):
     created_at: datetime
 
 
+class PolicyView(BaseModel):
+    """What the policies API shows of a policy."""
+
+    id: uuid.UUID
+    name: str
+    status: str
+    insurer: str | None
+    plan_name: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PageKey(BaseModel):
+    """Where a page of policies ends: the list is ordered by (created_at, id), newest first."""
+
+    created_at: datetime
+    id: uuid.UUID
+
+
+class PolicyPage(BaseModel):
+    items: list[PolicyView]
+    next_cursor: str | None
+
+
+class StoredFile(BaseModel):
+    document_id: uuid.UUID
+    storage_key: str
+
+
 class OwnedDocument(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID

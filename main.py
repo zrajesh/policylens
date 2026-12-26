@@ -23,6 +23,7 @@ from policylens.domain.ports import JobQueue, Probe, VectorStore
 from policylens.repositories.resources import (
     SqlConversationRepository,
     SqlDocumentRepository,
+    SqlPolicyLibrary,
     SqlPolicyRepository,
 )
 from policylens.repositories.sessions import SqlSessionStore
@@ -32,6 +33,7 @@ from policylens.services.health import check_health
 from policylens.services.ingest import INGEST_EVENT, IngestService
 from policylens.services.jobs import JobRunner
 from policylens.services.limits import Limits, UsageLimits
+from policylens.services.policies import PolicyService
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService
 from policylens.services.sessions import SessionService
@@ -88,6 +90,7 @@ def create_app(settings: Settings) -> FastAPI:
         uploads, SqlPolicyRepository(db), queue, limits, settings.max_upload_bytes, settings.session_policy_limit
     )
     queries = QueryService(queue, limits, conversations)
+    policies = PolicyService(SqlPolicyLibrary(db), uploads, vectors, settings.session_policy_limit)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -109,7 +112,9 @@ def create_app(settings: Settings) -> FastAPI:
         "inngest": HttpProbe(settings.inngest_api_base.removesuffix("/v1"), settings.health_timeout_s),
     }
     health = partial(check_health, settings.service_name, probes)
-    app.include_router(build_router(health, sessions, ingest, queries, settings.trust_proxy), prefix="/api/v1")
+    app.include_router(
+        build_router(health, sessions, ingest, queries, policies, settings.trust_proxy), prefix="/api/v1"
+    )
     inngest.fast_api.serve(app, client, build_functions(client, jobs, lambda: sessions))
     return app
 

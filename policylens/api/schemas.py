@@ -2,9 +2,11 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictStr
+
+from policylens.services.policies import NAME_MAX, clean_name
 
 
 class QueryRequest(BaseModel):
@@ -42,3 +44,36 @@ class SessionOut(BaseModel):
     retention_days: int
     policy_count: int
     policy_limit: int
+
+
+def _policy_name(value: str) -> str:
+    name = clean_name(value)
+    if not name:
+        raise ValueError("Give the policy a name.")
+    if len(name) > NAME_MAX:
+        raise ValueError(f"Keep the name to {NAME_MAX} characters or fewer.")
+    return name
+
+
+class PolicyNameIn(BaseModel):
+    """Body of create and rename. The name is trimmed; blank or longer than 120 characters is refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[StrictStr, AfterValidator(_policy_name)]
+
+
+class PolicyOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    status: str
+    insurer: str | None
+    plan_name: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PolicyPageOut(BaseModel):
+    items: list[PolicyOut]
+    # Pass back as ?cursor= for the next page; null on the last page.
+    next_cursor: str | None

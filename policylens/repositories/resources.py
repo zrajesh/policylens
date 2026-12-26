@@ -7,10 +7,10 @@ same as for a row that does not exist, so no endpoint can tell the two apart.
 import uuid
 from typing import Any
 
-from sqlalchemy import ColumnElement, delete, exists, func, insert, select, update
+from sqlalchemy import ColumnElement, delete, exists, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from policylens.db.tables import Conversation, Document, Message, Policy, User
+from policylens.db.tables import AuditLog, Conversation, Document, Message, Policy, User
 from policylens.domain.errors import DuplicateDocument, NotFound, PolicyLimitReached, Unauthenticated
 from policylens.domain.models import (
     Answer,
@@ -20,6 +20,9 @@ from policylens.domain.models import (
     OwnedConversation,
     OwnedDocument,
     OwnedPolicy,
+    PageKey,
+    PolicyView,
+    StoredFile,
     StoredQuestion,
 )
 
@@ -47,9 +50,115 @@ async def _check_can_add(s: AsyncSession, user_id: uuid.UUID, sha256: str, limit
     duplicate = exists().where(Document.user_id == user_id, Document.sha256 == sha256, Document.status != FAILED)
     if await s.scalar(select(duplicate)):
         raise DuplicateDocument(DUPLICATE_MESSAGE)
+    await _check_cap(s, user_id, limit)
+
+
+_POLICY_VIEW = (
+    Policy.id,
+    Policy.name,
+    Policy.status,
+    Policy.insurer,
+    Policy.plan_name,
+    Policy.created_at,
+    Policy.updated_at,
+)
+
+
+def _view(row: Any) -> PolicyView:
+    return PolicyView.model_validate(row, from_attributes=True)
+
+
+async def _audit(
+    s: AsyncSession, user_id: uuid.UUID, action: str, policy_id: uuid.UUID, request_id: str | None
+) -> None:
+    # Ids only: the audit trail outlives the session, so it never holds a name or any content.
+    await s.execute(
+        insert(AuditLog).values(
+            actor_id=user_id, action=action, resource_type="policy", resource_id=str(policy_id), request_id=request_id
+        )
+    )
+
+
+async def _lock_owner(s: AsyncSession, user_id: uuid.UUID) -> None:
+    # The row lock serialises one user's additions, so concurrent requests can't pass the cap together.
+    if await s.scalar(select(User.id).where(User.id == user_id).with_for_update()) is None:
+        raise Unauthenticated()
+
+
+async def _check_cap(s: AsyncSession, user_id: uuid.UUID, limit: int) -> None:
     count = await s.scalar(select(func.count()).select_from(Policy).where(counted_policies(user_id)))
     if int(count or 0) >= limit:
         raise PolicyLimitReached(policy_limit_message(limit))
+
+
+class SqlPolicyLibrary:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self._sessions = sessions
+
+    async def create(self, user_id: uuid.UUID, *, name: str, limit: int, request_id: str | None) -> PolicyView:
+        async with self._sessions.begin() as s:
+            await _lock_owner(s, user_id)
+            await _check_cap(s, user_id, limit)
+            row = (await s.execute(insert(Policy).values(user_id=user_id, name=name).returning(*_POLICY_VIEW))).one()
+            await _audit(s, user_id, "policy.create", row.id, request_id)
+        return _view(row)
+
+    async def page(self, user_id: uuid.UUID, *, after: PageKey | None, size: int) -> list[PolicyView]:
+        query = select(*_POLICY_VIEW).where(Policy.user_id == user_id)
+        if after is not None:
+            query = query.where(tuple_(Policy.created_at, Policy.id) < tuple_(after.created_at, after.id))
+        query = query.order_by(Policy.created_at.desc(), Policy.id.desc()).limit(size)
+        async with self._sessions() as s:
+            rows = (await s.execute(query)).all()
+        return [_view(row) for row in rows]
+
+    async def get(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> PolicyView | None:
+        async with self._sessions() as s:
+            row = (
+                await s.execute(select(*_POLICY_VIEW).where(Policy.id == policy_id, Policy.user_id == user_id))
+            ).one_or_none()
+        return _view(row) if row else None
+
+    async def rename(
+        self, user_id: uuid.UUID, policy_id: uuid.UUID, *, name: str, request_id: str | None
+    ) -> PolicyView | None:
+        async with self._sessions.begin() as s:
+            row = (
+                await s.execute(
+                    update(Policy)
+                    .where(Policy.id == policy_id, Policy.user_id == user_id)
+                    .values(name=name)
+                    .returning(*_POLICY_VIEW)
+                )
+            ).one_or_none()
+            if row is None:
+                return None
+            await _audit(s, user_id, "policy.rename", policy_id, request_id)
+        return _view(row)
+
+    async def files(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> list[StoredFile] | None:
+        async with self._sessions() as s:
+            owned = await s.scalar(select(Policy.id).where(Policy.id == policy_id, Policy.user_id == user_id))
+            if owned is None:
+                return None
+            rows = (
+                await s.execute(
+                    select(Document.id, Document.storage_key).where(
+                        Document.policy_id == policy_id, Document.user_id == user_id
+                    )
+                )
+            ).all()
+        return [StoredFile(document_id=row.id, storage_key=row.storage_key) for row in rows]
+
+    async def delete(self, user_id: uuid.UUID, policy_id: uuid.UUID, *, request_id: str | None) -> bool:
+        async with self._sessions.begin() as s:
+            deleted = await s.scalar(
+                delete(Policy).where(Policy.id == policy_id, Policy.user_id == user_id).returning(Policy.id)
+            )
+            if deleted is None:
+                return False
+            await _audit(s, user_id, "policy.delete", policy_id, request_id)
+        return True
 
 
 class SqlPolicyRepository:
@@ -72,15 +181,25 @@ class SqlPolicyRepository:
             await _check_can_add(s, user_id, sha256, limit)
 
     async def add_policy_with_document(
-        self, user_id: uuid.UUID, *, storage_key: str, sha256: str, filename: str, limit: int
+        self,
+        user_id: uuid.UUID,
+        *,
+        storage_key: str,
+        sha256: str,
+        filename: str,
+        limit: int,
+        name: str | None = None,
+        request_id: str | None = None,
     ) -> NewUpload:
         async with self._sessions.begin() as s:
-            # The row lock serialises one user's uploads, so concurrent requests can't pass the cap together.
-            owner = await s.scalar(select(User.id).where(User.id == user_id).with_for_update())
-            if owner is None:
-                raise Unauthenticated()
+            await _lock_owner(s, user_id)
             await _check_can_add(s, user_id, sha256, limit)
-            policy_id = (await s.execute(insert(Policy).values(user_id=user_id).returning(Policy.id))).scalar_one()
+            policy_id = (
+                await s.execute(
+                    insert(Policy).values(user_id=user_id, **({"name": name} if name else {})).returning(Policy.id)
+                )
+            ).scalar_one()
+            await _audit(s, user_id, "policy.create", policy_id, request_id)
             document_id = (
                 await s.execute(
                     insert(Document)

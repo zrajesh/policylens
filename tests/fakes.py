@@ -158,6 +158,8 @@ class FakePolicies:
     def __init__(self, existing: int = 0, known_users: Sequence[uuid.UUID] = (USER_A, USER_B)) -> None:
         self.rows: list[tuple[uuid.UUID, NewUpload, str, str]] = []
         self.filenames: dict[uuid.UUID, str] = {}
+        self.names: dict[uuid.UUID, str | None] = {}
+        self.request_ids: dict[uuid.UUID, str | None] = {}
         self.existing = existing
         self.known_users = set(known_users)
         self.removed: list[uuid.UUID] = []
@@ -174,7 +176,15 @@ class FakePolicies:
             raise PolicyLimitReached(f"You can keep up to {limit} policies at a time.")
 
     async def add_policy_with_document(
-        self, user_id: uuid.UUID, *, storage_key: str, sha256: str, filename: str, limit: int
+        self,
+        user_id: uuid.UUID,
+        *,
+        storage_key: str,
+        sha256: str,
+        filename: str,
+        limit: int,
+        name: str | None = None,
+        request_id: str | None = None,
     ) -> NewUpload:
         if user_id not in self.known_users:
             raise Unauthenticated()
@@ -182,6 +192,8 @@ class FakePolicies:
         created = NewUpload(policy_id=uuid.uuid4(), document_id=uuid.uuid4())
         self.rows.append((user_id, created, storage_key, sha256))
         self.filenames[created.document_id] = filename
+        self.names[created.policy_id] = name
+        self.request_ids[created.policy_id] = request_id
         return created
 
     async def remove_upload(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
