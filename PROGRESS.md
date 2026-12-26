@@ -53,5 +53,6 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Blockers
 
-- 2026-12-26: two build runs worked at once. One took the lock at 10:10Z, and another reset it to 10:41Z (e5be82e)
-  while the first lock was still valid. Both evaluated 0.3. Check that only one schedule triggers this build, or that runs honour `Lock:`.
+- 2026-12-26: two build runs worked at once. The 10:10Z run's lock was removed by the owner's commit cac7584 (10:41Z,
+  README note, which rewrote PROGRESS.md), so the 10:41Z run found `Lock:` empty and took it (e5be82e). Both evaluated 0.3.
+  When editing PROGRESS.md by hand during a run, keep the `Lock:` line as it is.
