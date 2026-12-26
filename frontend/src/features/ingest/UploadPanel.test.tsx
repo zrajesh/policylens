@@ -147,11 +147,23 @@ describe('UploadPanel direct upload', () => {
     expect(await sha256Hex(new Blob(['abc']))).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
   })
 
-  it('explains a failed PUT to storage, removes the empty policy, and Retry starts again', async () => {
+  it('explains a failed PUT to storage and Retry resumes the same upload without adding a policy', async () => {
     let failPut = true
+    let created = 0
     const deleted: string[] = []
+    const completed: string[] = []
     server.use(
+      http.post('/api/v1/policies', () => {
+        created += 1
+        return HttpResponse.json({ id: 'policy-1' }, { status: 201 })
+      }),
       http.put('/_sim/storage/*', () => (failPut ? HttpResponse.error() : new HttpResponse(null, { status: 200 }))),
+      http.post('/api/v1/documents/:id/complete', ({ params }) => {
+        completed.push(String(params.id))
+        return failPut
+          ? errorEnvelope(409, 'upload_missing', "We haven't received the file yet.")
+          : HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 })
+      }),
       http.delete('/api/v1/policies/:id', ({ params }) => {
         deleted.push(String(params.id))
         return new HttpResponse(null, { status: 204 })
@@ -160,10 +172,65 @@ describe('UploadPanel direct upload', () => {
     )
     const user = await uploadFile()
     expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't upload the file")
-    expect(deleted).toEqual(['policy-1'])
+    expect(deleted).toEqual([])
     failPut = false
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 3 sections')
+    expect(created).toBe(1)
+    expect(completed).toEqual(['document-1'])
+  })
+
+  it('a lost complete response is resumed on Retry and never deletes the kept policy', async () => {
+    let lose = true
+    const deleted: string[] = []
+    let declared = 0
+    server.use(
+      http.post('/api/v1/policies/:id/documents', () => {
+        declared += 1
+        return HttpResponse.json(sampleTicket, { status: 201 })
+      }),
+      http.post('/api/v1/documents/:id/complete', () =>
+        lose ? HttpResponse.error() : HttpResponse.json({ event_id: null, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 }),
+      ),
+      http.delete('/api/v1/policies/:id', ({ params }) => {
+        deleted.push(String(params.id))
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const user = await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t reach PolicyLens/)
+    lose = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/Added sample-policy\.pdf/)).toHaveTextContent("We're reading it now.")
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(deleted).toEqual([])
+    expect(declared).toBe(1)
+  })
+
+  it('never deletes a policy that already holds the file it reports as a duplicate', async () => {
+    const deleted: string[] = []
+    server.use(
+      http.post('/api/v1/documents/:id/complete', () =>
+        HttpResponse.json(
+          {
+            error: {
+              code: 'duplicate_document',
+              message: "You've already added this file.",
+              request_id: 'r',
+              details: { policy_id: 'policy-1', document_id: 'document-0' },
+            },
+          },
+          { status: 409 },
+        ),
+      ),
+      http.delete('/api/v1/policies/:id', ({ params }) => {
+        deleted.push(String(params.id))
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent("You've already added this file.")
+    expect(deleted).toEqual([])
   })
 
   it('removes the policy it added when the file is refused as a duplicate', async () => {
@@ -200,9 +267,12 @@ describe('UploadPanel direct upload', () => {
   })
 })
 
+const mismatch = () =>
+  errorEnvelope(422, 'hash_mismatch', "The file changed on the way: its checksum doesn't match the file you chose. Upload it again.")
+
 describe('UploadPanel when cleaning up fails too', () => {
   it('reuses the policy it could not remove on the next attempt instead of adding another', async () => {
-    let failPut = true
+    let refuse = true
     let created = 0
     const renamed: string[] = []
     server.use(
@@ -214,15 +284,17 @@ describe('UploadPanel when cleaning up fails too', () => {
         renamed.push(String(params.id))
         return HttpResponse.json({ id: String(params.id) })
       }),
-      http.put('/_sim/storage/*', () => (failPut ? HttpResponse.error() : new HttpResponse(null, { status: 200 }))),
+      http.post('/api/v1/documents/:id/complete', () =>
+        refuse ? mismatch() : HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 }),
+      ),
       http.delete('/api/v1/policies/:id', () => HttpResponse.error()),
       http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 2 } })),
     )
     const user = await uploadFile()
-    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't upload the file")
+    expect(await screen.findByRole('alert')).toHaveTextContent('checksum')
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't upload the file")
-    failPut = false
+    expect(await screen.findByRole('alert')).toHaveTextContent('checksum')
+    refuse = false
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 2 sections')
     expect(created).toBe(1)
@@ -231,7 +303,7 @@ describe('UploadPanel when cleaning up fails too', () => {
 
   it('adds a new policy when the one it kept was removed meanwhile', async () => {
     let created = 0
-    let failComplete = true
+    let refuse = true
     server.use(
       http.post('/api/v1/policies', () => {
         created += 1
@@ -240,14 +312,12 @@ describe('UploadPanel when cleaning up fails too', () => {
       http.patch('/api/v1/policies/:id', () => errorEnvelope(404, 'not_found', "We couldn't find that policy.")),
       http.delete('/api/v1/policies/:id', () => HttpResponse.error()),
       http.post('/api/v1/documents/:id/complete', () =>
-        failComplete
-          ? errorEnvelope(502, 'upstream_error', 'Could not reach the job queue')
-          : HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-2', document_id: 'document-1' }, { status: 202 }),
+        refuse ? mismatch() : HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-2', document_id: 'document-1' }, { status: 202 }),
       ),
     )
     const user = await uploadFile()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the job queue')
-    failComplete = false
+    expect(await screen.findByRole('alert')).toHaveTextContent('checksum')
+    refuse = false
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(/sections from/)).toBeInTheDocument()
     expect(created).toBe(2)

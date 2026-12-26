@@ -6,17 +6,21 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly requestId: string | null
+  readonly details: Record<string, string> | null
 
-  constructor(message: string, status: number, code: string, requestId: string | null) {
+  constructor(message: string, status: number, code: string, requestId: string | null, details: Record<string, string> | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.requestId = requestId
+    this.details = details
   }
 }
 
-type ErrorEnvelope = { error?: { code?: string; message?: string; request_id?: string | null } }
+type ErrorEnvelope = {
+  error?: { code?: string; message?: string; request_id?: string | null; details?: unknown }
+}
 
 const NETWORK_MESSAGE = "We couldn't reach PolicyLens. Check your connection and try again."
 
@@ -24,8 +28,9 @@ async function readError(res: Response): Promise<ApiError> {
   const { status, headers } = res
   const body = (await res.json().catch(() => ({}))) as ErrorEnvelope
   const { error = {} } = body
-  const { code = 'error', message = `Request failed (${status})`, request_id: requestId = null } = error
-  return new ApiError(message, status, code, requestId ?? headers.get('X-Request-ID'))
+  const { code = 'error', message = `Request failed (${status})`, request_id: requestId = null, details } = error
+  const plain = details && typeof details === 'object' && !Array.isArray(details) ? (details as Record<string, string>) : null
+  return new ApiError(message, status, code, requestId ?? headers.get('X-Request-ID'), plain)
 }
 
 export const REQUESTED_WITH = 'policylens'

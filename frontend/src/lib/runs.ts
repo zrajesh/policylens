@@ -3,7 +3,8 @@ import { request } from './api'
 
 export type RunStatus = { status: string; output?: unknown }
 export type EventAccepted = { event_id: string }
-export type UploadAccepted = EventAccepted & { policy_id: string; document_id: string }
+// event_id is null when the upload had already been completed: nothing new was queued.
+export type UploadAccepted = { event_id: string | null; policy_id: string; document_id: string }
 export type RunRequest = { eventId: string; startedAt: number }
 
 const DONE = new Set(['Completed', 'Succeeded'])

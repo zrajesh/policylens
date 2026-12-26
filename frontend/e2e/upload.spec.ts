@@ -114,3 +114,27 @@ test('dropping offline during the upload, again and again, never uses up the pol
   const listed = await page.request.get('/api/v1/policies')
   expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(1)
 })
+
+test('a lost complete response never deletes the kept policy, and Retry finishes the upload', async ({ page, context }) => {
+  let lose = true
+  await page.route('**/api/v1/documents/*/complete', async (route) => {
+    if (!lose) return route.continue()
+    lose = false
+    await route.fetch() // the server keeps the file...
+    await context.setOffline(true) // ...but the answer never arrives, and the cleanup can't run either
+    return route.abort('internetdisconnected')
+  })
+  await page.goto('/policies')
+  await page.getByLabel('Policy PDF', { exact: true }).setInputFiles({
+    name: 'net.pdf',
+    mimeType: 'application/pdf',
+    buffer: unique('Organ donor expenses are covered.'),
+  })
+  await page.getByRole('button', { name: 'Read policy' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await context.setOffline(false)
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByText(/(Added|sections from) net\.pdf/)).toBeVisible({ timeout: 30_000 })
+  const listed = await page.request.get('/api/v1/policies')
+  expect(((await listed.json()) as { items: { name: string }[] }).items).toEqual([expect.objectContaining({ name: 'net' })])
+})

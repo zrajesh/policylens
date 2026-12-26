@@ -10,8 +10,18 @@ type UploadTicket = {
   upload: { url: string; method: string; headers: Record<string, string>; expires_at: string }
 }
 
+// What an attempt that did not finish left behind, so the next attempt picks up where it stopped
+// instead of starting over: the policy it added (when it couldn't remove it) and, for the same file,
+// the declared upload whose outcome is unknown (a lost PUT or complete response).
+export type Leftover = { policyId: string | null; ticket: UploadTicket | null; sha256: string | null }
+
+export function noLeftover(): Leftover {
+  return { policyId: null, ticket: null, sha256: null }
+}
+
 const NAME_MAX = 120
 const PUT_FAILED = "We couldn't upload the file. Check your connection and try again."
+const json = { 'Content-Type': 'application/json' }
 
 export async function sha256Hex(file: Blob): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
@@ -28,6 +38,12 @@ function contentType(file: File): string {
   return /\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream'
 }
 
+// A definite refusal from the API (4xx). Anything else (offline, a lost response, a 5xx) leaves the
+// outcome unknown, so nothing is undone and the next attempt resumes.
+function refused(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status >= 400 && err.status < 500
+}
+
 // The file goes straight to storage on the signed link: no cookie, no API headers, only the signed ones.
 async function putToStorage(ticket: UploadTicket, file: File): Promise<void> {
   const { url, method, headers } = ticket.upload
@@ -37,36 +53,68 @@ async function putToStorage(ticket: UploadTicket, file: File): Promise<void> {
   } catch {
     throw new ApiError(PUT_FAILED, 0, 'network_error', null)
   }
-  if (!res.ok) throw new ApiError(PUT_FAILED, res.status, 'upload_failed', null)
+  if (!res.ok) throw new ApiError(PUT_FAILED, 0, 'upload_failed', null)
 }
 
-// A policy an earlier, failed attempt added but couldn't remove (for example while offline). The next
-// attempt reuses it instead of adding another, so failed attempts never pile up in the session's slots.
-export type Leftover = { current: string | null }
+function complete(ticket: UploadTicket): Promise<UploadAccepted> {
+  return request<UploadAccepted>(`/api/v1/documents/${ticket.document_id}/complete`, { method: 'POST' })
+}
 
-const json = { 'Content-Type': 'application/json' }
+// Complete an upload an earlier attempt declared. Complete is idempotent, so a kept file is simply
+// confirmed; a file that never arrived is sent again. Null when that upload can't be finished.
+async function resume(ticket: UploadTicket, file: File): Promise<UploadAccepted | null> {
+  try {
+    return await complete(ticket)
+  } catch (err) {
+    if (!refused(err)) throw err
+    if (err.code !== 'upload_missing' || Date.parse(ticket.upload.expires_at) <= Date.now()) return null
+  }
+  await putToStorage(ticket, file)
+  return complete(ticket)
+}
 
 async function policyFor(file: File, leftover: Leftover): Promise<Policy> {
   const body = JSON.stringify({ name: policyName(file) })
-  if (leftover.current) {
+  if (leftover.policyId) {
     try {
-      return await request<Policy>(`/api/v1/policies/${leftover.current}`, { method: 'PATCH', headers: json, body })
+      return await request<Policy>(`/api/v1/policies/${leftover.policyId}`, { method: 'PATCH', headers: json, body })
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 404)) throw err
-      leftover.current = null // removed meanwhile: add a new one
+      leftover.policyId = null // removed meanwhile: add a new one
     }
   }
   const made = await request<Policy>('/api/v1/policies', { method: 'POST', headers: json, body })
-  leftover.current = made.id
+  leftover.policyId = made.id
   return made
 }
 
+async function undo(policy: Policy, err: unknown, leftover: Leftover): Promise<void> {
+  // The file is already kept in this very policy: never delete it.
+  if (err instanceof ApiError && err.code === 'duplicate_document' && err.details?.policy_id === policy.id) {
+    Object.assign(leftover, noLeftover())
+    return
+  }
+  try {
+    await request(`/api/v1/policies/${policy.id}`, { method: 'DELETE' })
+    Object.assign(leftover, noLeftover())
+  } catch {
+    leftover.ticket = null // the policy stays for the next attempt to reuse
+  }
+}
+
 // Direct upload (1.9): add a policy, declare the file, PUT it to storage, then ask the API to check it.
-// A refused upload removes the policy it was added to, so it never uses one of the session's slots.
-// If even that fails, the policy is kept in `leftover` for the next attempt (and the server frees an
-// abandoned upload's slot by itself once its link expires).
-export async function uploadPdf(file: File, leftover: Leftover = { current: null }): Promise<UploadAccepted> {
+// A refused upload removes the policy it was added to, so it never uses one of the session's slots. An
+// attempt whose outcome is unknown undoes nothing: the next attempt resumes it (see Leftover).
+export async function uploadPdf(file: File, leftover: Leftover = noLeftover()): Promise<UploadAccepted> {
   const sha256 = await sha256Hex(file)
+  if (leftover.ticket && leftover.sha256 === sha256) {
+    const resumed = await resume(leftover.ticket, file)
+    if (resumed) {
+      Object.assign(leftover, noLeftover())
+      return resumed
+    }
+  }
+  leftover.ticket = null
   const policy = await policyFor(file, leftover)
   try {
     const ticket = await request<UploadTicket>(`/api/v1/policies/${policy.id}/documents`, {
@@ -74,17 +122,13 @@ export async function uploadPdf(file: File, leftover: Leftover = { current: null
       headers: json,
       body: JSON.stringify({ filename: file.name, size_bytes: file.size, sha256, content_type: contentType(file) }),
     })
+    Object.assign(leftover, { ticket, sha256 })
     await putToStorage(ticket, file)
-    const accepted = await request<UploadAccepted>(`/api/v1/documents/${ticket.document_id}/complete`, { method: 'POST' })
-    leftover.current = null
+    const accepted = await complete(ticket)
+    Object.assign(leftover, noLeftover())
     return accepted
   } catch (err) {
-    try {
-      await request(`/api/v1/policies/${policy.id}`, { method: 'DELETE' })
-      leftover.current = null
-    } catch {
-      leftover.current = policy.id
-    }
+    if (refused(err)) await undo(policy, err, leftover)
     throw err
   }
 }

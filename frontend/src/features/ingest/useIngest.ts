@@ -2,18 +2,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { SESSION_KEY } from '@/features/session/api'
 import { isDone, runQuery, type RunRequest } from '@/lib/runs'
-import { uploadPdf, type IngestOutput, type Leftover } from './api'
+import { noLeftover, uploadPdf, type IngestOutput, type Leftover } from './api'
 
 export type IngestState =
   | { kind: 'idle' }
   | { kind: 'working' }
   | { kind: 'done'; ingested: number }
+  | { kind: 'added' }
   | { kind: 'error'; error: unknown }
 
 export default function useIngest() {
   const queryClient = useQueryClient()
   const [run, setRun] = useState<RunRequest | null>(null)
-  const leftover = useRef<Leftover>({ current: null })
+  // A resumed upload the server had already kept: it is being read, but there is no run to follow.
+  const [added, setAdded] = useState(false)
+  const leftover = useRef<Leftover>(noLeftover())
   const {
     mutate,
     isPending: uploading,
@@ -21,7 +24,8 @@ export default function useIngest() {
   } = useMutation({
     mutationFn: (file: File) => uploadPdf(file, leftover.current),
     onSuccess: ({ event_id: eventId }) => {
-      setRun({ eventId, startedAt: Date.now() })
+      if (eventId === null) setAdded(true)
+      else setRun({ eventId, startedAt: Date.now() })
       // The session's policy count changed.
       void queryClient.invalidateQueries({ queryKey: SESSION_KEY })
     },
@@ -31,6 +35,7 @@ export default function useIngest() {
   function start(file: File) {
     if (uploading) return
     setRun(null)
+    setAdded(false)
     mutate(file)
   }
 
@@ -38,6 +43,7 @@ export default function useIngest() {
   if (uploadError) state = { kind: 'error', error: uploadError }
   else if (runError) state = { kind: 'error', error: runError }
   else if (uploading || (run !== null && !(status && isDone(status)))) state = { kind: 'working' }
+  else if (added) state = { kind: 'added' }
   else if (status) {
     const { output = null } = status
     const { ingested = 0 } = (output ?? {}) as IngestOutput

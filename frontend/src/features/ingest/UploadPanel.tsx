@@ -50,6 +50,7 @@ export default function UploadPanel() {
       </form>
       <output aria-live="polite" className="mt-3 block text-small">
         {busy && <p className="text-muted">Uploading and reading your policy…</p>}
+        {state.kind === 'added' && <p>Added {file?.name ?? 'your file'}. We're reading it now.</p>}
         {state.kind === 'done' && (
           <p>
             Read <span className="tabular">{state.ingested}</span> sections from {file?.name ?? 'your file'}.
