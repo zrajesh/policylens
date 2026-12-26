@@ -42,14 +42,13 @@ class UsageLimits:
         self._limits = limits
 
     async def _check(self, reason: str, bucket: str, counters: list[tuple[str, int]]) -> None:
-        waits = []
+        """Count against each window in turn, stopping at the first that refuses: a refusal never charges
+        the windows after it, and Retry-After is the time left in the window that refused."""
         for subject, limit in counters:
             decision = await self._limiter.hit(f"{subject}:{bucket}", limit, self._limits.window_s)
             if not decision.allowed:
-                waits.append(decision.retry_after_s)
-        if waits:
-            seconds = max(1, max(waits))
-            raise RateLimited(wait_message(reason, seconds), retry_after_s=seconds)
+                seconds = max(1, decision.retry_after_s)
+                raise RateLimited(wait_message(reason, seconds), retry_after_s=seconds)
 
     async def check_session_start(self, ip: str | None) -> None:
         await self._check(
@@ -60,7 +59,7 @@ class UsageLimits:
         await self._check(
             "You've uploaded a lot in a short time.",
             "uploads",
-            [(session_key(session_id), self._limits.uploads_per_session), (ip_key(ip), self._limits.uploads_per_ip)],
+            [(ip_key(ip), self._limits.uploads_per_ip), (session_key(session_id), self._limits.uploads_per_session)],
         )
 
     async def check_question(self, session_id: uuid.UUID, ip: str | None) -> None:
@@ -68,7 +67,7 @@ class UsageLimits:
             "You've asked a lot of questions in a short time.",
             "questions",
             [
-                (session_key(session_id), self._limits.questions_per_session),
                 (ip_key(ip), self._limits.questions_per_ip),
+                (session_key(session_id), self._limits.questions_per_session),
             ],
         )
