@@ -1,10 +1,25 @@
 """Interfaces the services depend on. Concrete implementations live in adapters/ and repositories/."""
 
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from policylens.domain.models import OAuthIdentity, ParsedDocument, Ranked, RunState, ScanResult
+from policylens.domain.models import (
+    AnonymousSession,
+    NewUpload,
+    OAuthIdentity,
+    OwnedConversation,
+    OwnedDocument,
+    OwnedPolicy,
+    ParsedDocument,
+    Ranked,
+    RateDecision,
+    RunState,
+    ScanResult,
+)
 from policylens.domain.policy import RetryPolicy
 
 ChatMessage = dict[str, str]
@@ -15,8 +30,9 @@ class JobQueue(Protocol):
         """Queue a job and return its event id. Raises UpstreamUnavailable."""
         ...
 
-    async def run_state(self, event_id: str) -> RunState:
-        """Latest run state for an event. Raises UpstreamUnavailable."""
+    async def run_state(self, event_id: str, *, user_id: uuid.UUID) -> RunState:
+        """Latest run state of an event sent for `user_id`. Raises NotFound when the event is unknown or
+        belongs to someone else (the same error either way), and UpstreamUnavailable."""
         ...
 
 
@@ -29,16 +45,93 @@ class UploadStore(Protocol):
 
     def delete(self, path: Path) -> None: ...
 
+    def delete_key(self, storage_key: str) -> None:
+        """Delete a stored file by its storage key. Idempotent."""
+        ...
+
 
 class Chunker(Protocol):
     async def chunk(self, path: str) -> list[str]: ...
 
 
 class VectorStore(Protocol):
-    async def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict[str, Any]]) -> None: ...
+    async def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict[str, Any]]) -> None:
+        """Every payload carries user_id, policy_id and document_id."""
+        ...
 
-    async def search(self, vector: list[float], top_k: int) -> list[dict[str, Any]]:
-        """Payloads of the nearest points, best first."""
+    async def search(
+        self, vector: list[float], top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
+    ) -> list[dict[str, Any]]:
+        """Payloads of the nearest points owned by `user_id` (and in `policy_id`, when given), best first.
+        There is deliberately no way to search without an owner."""
+        ...
+
+    async def delete_for_user(self, user_id: uuid.UUID) -> None:
+        """Delete every point owned by `user_id`. Idempotent."""
+        ...
+
+
+class SessionStore(Protocol):
+    """Anonymous sessions and the anonymous users that own their data."""
+
+    async def create(self, token_hash: str, expires_at: datetime) -> AnonymousSession:
+        """Create an anonymous user and its session in one transaction."""
+        ...
+
+    async def find_live(self, token_hash: str, now: datetime) -> AnonymousSession | None:
+        """The session with this token hash, unless it has expired."""
+        ...
+
+    async def policy_count(self, user_id: uuid.UUID) -> int: ...
+
+    async def user_exists(self, user_id: uuid.UUID) -> bool: ...
+
+    async def session_ids(self, user_id: uuid.UUID) -> list[uuid.UUID]: ...
+
+    async def storage_keys(self, user_id: uuid.UUID) -> list[str]:
+        """Storage keys of every document the user owns."""
+        ...
+
+    async def stale_users(self, created_before: datetime, now: datetime, limit: int) -> list[uuid.UUID]:
+        """Anonymous users created before `created_before`, or whose session has expired by `now`."""
+        ...
+
+    async def delete_user(self, user_id: uuid.UUID) -> None:
+        """Delete the user row; every owned row goes with it (ON DELETE CASCADE). Idempotent."""
+        ...
+
+
+class PolicyStore(Protocol):
+    def add_policy_with_document(
+        self, user_id: uuid.UUID, *, storage_key: str, sha256: str, limit: int
+    ) -> AbstractAsyncContextManager[NewUpload]:
+        """Insert a policy and its wording document for `user_id`, holding a lock on the user so at most
+        `limit` policies exist. The rows commit when the block exits normally and roll back if it
+        raises. Raises PolicyLimitReached when the user already has `limit` policies."""
+        ...
+
+
+class OwnedReader[T](Protocol):
+    """Session-scoped read: another user's id gives None, exactly like an id that does not exist.
+    Endpoints that take a resource id (1.8, 1.9, 1.16) read through one of these."""
+
+    async def get_for_user(self, user_id: uuid.UUID, resource_id: uuid.UUID) -> T | None: ...
+
+
+PolicyReader = OwnedReader[OwnedPolicy]
+DocumentReader = OwnedReader[OwnedDocument]
+ConversationReader = OwnedReader[OwnedConversation]
+
+
+class RateLimiter(Protocol):
+    async def hit(self, key: str, limit: int, window_s: int) -> RateDecision:
+        """Count one use of `key` in the current fixed window. Keys never hold a raw IP or token."""
+        ...
+
+
+class SessionCache(Protocol):
+    async def forget(self, session_ids: Sequence[uuid.UUID]) -> None:
+        """Delete every cached value (rate-limit counters included) kept for these sessions."""
         ...
 
 

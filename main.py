@@ -1,27 +1,36 @@
 """Application entry point and composition root: the only place concrete implementations are chosen."""
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from functools import partial
 
 import inngest.fast_api
 from fastapi import FastAPI
 
 from policylens.adapters.documents import ParsedChunker
-from policylens.adapters.jobs import InngestJobQueue
+from policylens.adapters.jobs import InngestJobQueue, SimulatedJobQueue
 from policylens.adapters.probes import DatabaseProbe, HttpProbe
+from policylens.adapters.ratelimit import RedisRateLimiter
 from policylens.adapters.registry import Providers, build_providers
 from policylens.api.v1 import build_router
 from policylens.core.errors import install_error_handlers
 from policylens.core.logging import configure_logging
-from policylens.core.middleware import RequestIdMiddleware
+from policylens.core.middleware import RequestIdMiddleware, RequireRequestedWith
 from policylens.core.settings import Settings, get_settings
-from policylens.domain.ports import Probe, VectorStore
+from policylens.db.engine import create_engine, session_factory
+from policylens.domain.ports import JobQueue, Probe, VectorStore
+from policylens.repositories.resources import SqlPolicyRepository
+from policylens.repositories.sessions import SqlSessionStore
 from policylens.repositories.uploads import LocalUploadStore
 from policylens.repositories.vectors import QdrantVectorStore
 from policylens.services.health import check_health
-from policylens.services.ingest import IngestService
-from policylens.services.query import QueryService
+from policylens.services.ingest import INGEST_EVENT, IngestService
+from policylens.services.jobs import run_ingest, run_question
+from policylens.services.limits import Limits, UsageLimits
+from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService
+from policylens.services.sessions import SessionService
 from policylens.workflows import build_functions, build_inngest_client
 
 
@@ -41,24 +50,52 @@ def create_app(settings: Settings) -> FastAPI:
     providers = build_providers(settings)
     logging.getLogger("policylens.providers").info("providers selected", extra={"providers": providers.describe()})
 
-    client = build_inngest_client(settings)
-    queue = InngestJobQueue(client, settings.inngest_api_base)
-    ingest = IngestService(LocalUploadStore(settings.upload_dir), queue, settings.max_upload_bytes)
-    queries = QueryService(queue)
-
+    engine = create_engine(settings)
+    db = session_factory(engine)
+    uploads = LocalUploadStore(settings.upload_dir)
+    vectors = QdrantVectorStore(settings.qdrant_url, settings.qdrant_collection, settings.embed_dim)
+    limiter = RedisRateLimiter(settings.redis_url, settings.redis_timeout_s)
+    limits = UsageLimits(limiter, Limits(**vars(settings.rate_limits)))
+    sessions = SessionService(
+        SqlSessionStore(db), uploads, vectors, limiter, limits, policy_limit=settings.session_policy_limit
+    )
     rag_service: RagService | None = None
 
     def rag() -> RagService:
+        # Built on first use: the chunker loads its tokenizer lazily, and startup stays fast.
         nonlocal rag_service
         if rag_service is None:
-            rag_service = build_rag_service(
-                providers, QdrantVectorStore(settings.qdrant_url, settings.qdrant_collection, settings.embed_dim)
-            )
+            rag_service = build_rag_service(providers, vectors)
         return rag_service
 
-    app = FastAPI(title="PolicyLens")
+    client = build_inngest_client(settings)
+    queue: JobQueue
+    if settings.jobs_provider == "simulator":
+        queue = SimulatedJobQueue(
+            {
+                INGEST_EVENT: lambda data: run_ingest(rag(), sessions.is_live_owner, data),
+                QUERY_EVENT: lambda data: run_question(rag(), data),
+            }
+        )
+    else:
+        queue = InngestJobQueue(client, settings.inngest_api_base)
+    ingest = IngestService(
+        uploads, SqlPolicyRepository(db), queue, limits, settings.max_upload_bytes, settings.session_policy_limit
+    )
+    queries = QueryService(queue, limits)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await limiter.close()
+        await engine.dispose()
+
+    app = FastAPI(title="PolicyLens", lifespan=lifespan)
     app.state.providers = providers
-    app.add_middleware(RequestIdMiddleware)
+    # The sweep job and tests reach the session service here.
+    app.state.sessions = sessions
+    app.add_middleware(RequireRequestedWith)
+    app.add_middleware(RequestIdMiddleware)  # outermost, so every response (even a 403) carries a request id
     install_error_handlers(app)
     probes: dict[str, Probe] = {
         "database": DatabaseProbe(settings.database_url, settings.health_timeout_s),
@@ -66,8 +103,8 @@ def create_app(settings: Settings) -> FastAPI:
         "inngest": HttpProbe(settings.inngest_api_base.removesuffix("/v1"), settings.health_timeout_s),
     }
     health = partial(check_health, settings.service_name, probes)
-    app.include_router(build_router(health, ingest, queries), prefix="/api/v1")
-    inngest.fast_api.serve(app, client, build_functions(client, rag))
+    app.include_router(build_router(health, sessions, ingest, queries, settings.trust_proxy), prefix="/api/v1")
+    inngest.fast_api.serve(app, client, build_functions(client, rag, lambda: sessions))
     return app
 
 

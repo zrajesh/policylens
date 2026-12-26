@@ -1,10 +1,14 @@
 """Uploaded files on local disk (an object store replaces this in a later feature)."""
 
+import re
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 from policylens.domain.errors import PayloadTooLarge
+
+# Storage keys are the names save() gives files; nothing else (no path) is ever accepted.
+_KEY = re.compile(r"^[0-9a-f]{32}\.pdf$")
 
 
 def human_size(size: int) -> str:
@@ -41,3 +45,8 @@ class LocalUploadStore:
 
     def delete(self, path: Path) -> None:
         path.unlink(missing_ok=True)
+
+    def delete_key(self, storage_key: str) -> None:
+        if not _KEY.match(storage_key):
+            raise ValueError("not a storage key")
+        (self._root / storage_key).unlink(missing_ok=True)

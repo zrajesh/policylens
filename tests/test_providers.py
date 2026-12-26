@@ -2,6 +2,7 @@
 
 import json
 import random
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ from policylens.adapters.registry import CAPABILITIES, PROVIDER_KEYS, build_prov
 from policylens.adapters.resilience import REQUEST_PATH_MAX_TIMEOUT_S, Retry, RetryPolicy
 from policylens.core.settings import ConfigError, Settings
 from policylens.domain.errors import InvalidInput, NotFound, UpstreamUnavailable
+from policylens.domain.models import DocumentRef
+from tests.fakes import USER_A
 
 
 class NoSleep:
@@ -603,11 +606,11 @@ async def test_ask_falls_back_when_a_provider_is_down() -> None:
             raise UpstreamUnavailable("embeddings.embed is unavailable (timed out)")
 
     store = FakeStore([{"text": "Room rent 1%", "source": "a.pdf"}])
-    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, DownLLM()).ask("rent?", 3)
+    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, DownLLM()).ask("rent?", 3, user_id=USER_A)
     assert (answer.answer, answer.degraded, answer.sources) == (FALLBACK_ANSWER, True, ["a.pdf"])
-    answer = await RagService(FakeChunker([]), DownEmbedder(), store, FakeLLM()).ask("rent?", 3)
+    answer = await RagService(FakeChunker([]), DownEmbedder(), store, FakeLLM()).ask("rent?", 3, user_id=USER_A)
     assert (answer.answer, answer.degraded, answer.sources) == (FALLBACK_ANSWER, True, [])
-    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, FakeLLM("Yes")).ask("rent?", 3)
+    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, FakeLLM("Yes")).ask("rent?", 3, user_id=USER_A)
     assert (answer.answer, answer.degraded) == ("Yes", False)
 
 
@@ -680,7 +683,7 @@ async def test_a_collected_answer_that_runs_too_long_becomes_the_fallback() -> N
     assert time.monotonic() - started < 0.6
 
     store = FakeStore([{"text": "Room rent 1%", "source": "a.pdf"}])
-    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, llm).ask("rent?", 3)
+    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, llm).ask("rent?", 3, user_id=USER_A)
     assert (answer.answer, answer.degraded) == (FALLBACK_ANSWER, True)
 
 
@@ -763,7 +766,8 @@ async def test_ingestion_embeds_under_the_background_budget(clean_env: pytest.Mo
     chunks = [f"clause {i}" for i in range(100)]
     store = FakeStore([])
     rag = RagService(FakeChunker([]), providers.embeddings, store, FakeLLM(), index_embedder=providers.bulk_embeddings)
-    result = await rag.index(ChunkedDocument(chunks=chunks, source_id="policy.pdf"))
+    ref = DocumentRef(user_id=USER_A, policy_id=uuid.uuid4(), document_id=uuid.uuid4(), source="policy.pdf")
+    result = await rag.index(ChunkedDocument(chunks=chunks, ref=ref))
     assert result.ingested == 100
     with pytest.raises(UpstreamUnavailable):
         await providers.embeddings.embed(chunks)

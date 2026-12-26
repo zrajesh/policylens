@@ -8,7 +8,7 @@ import uuid
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from policylens.core.errors import internal_error_response
+from policylens.core.errors import envelope, internal_error_response
 from policylens.core.logging import request_id_var
 
 log = logging.getLogger("policylens.request")
@@ -54,3 +54,29 @@ class RequestIdMiddleware:
                 },
             )
             request_id_var.reset(token)
+
+
+UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+REQUESTED_WITH = b"policylens"
+
+
+class RequireRequestedWith:
+    """CSRF defence for the cookie session: unsafe requests under the API prefix must carry
+    `X-Requested-With: policylens`. A cross-site form can't send that header, and a cross-site script
+    can't either without a CORS preflight, which this API never grants. Refused with 403."""
+
+    def __init__(self, app: ASGIApp, prefix: str = "/api/v1") -> None:
+        self.app = app
+        self.prefix = prefix
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] == "http"
+            and scope["method"] in UNSAFE_METHODS
+            and (scope["path"] == self.prefix or scope["path"].startswith(f"{self.prefix}/"))
+            and dict(scope["headers"]).get(b"x-requested-with", b"").strip().lower() != REQUESTED_WITH
+        ):
+            response = envelope("forbidden", "This request is missing a required header.", 403)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

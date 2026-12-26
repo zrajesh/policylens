@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from policylens.core.logging import request_id_var
-from policylens.domain.errors import ServiceError
+from policylens.domain.errors import RateLimited, ServiceError
 
 _CODES = {
     400: "bad_request",
@@ -25,7 +25,7 @@ _CODES = {
     502: "upstream_error",
     503: "unavailable",
 }
-_STATUS = {code: status for status, code in _CODES.items()}
+_STATUS = {code: status for status, code in _CODES.items()} | {"policy_limit_reached": 409}
 
 
 def envelope(code: str, message: str, status: int, details: Any = None) -> JSONResponse:
@@ -57,7 +57,10 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ServiceError)
     async def _service(_: Request, exc: ServiceError) -> JSONResponse:
-        return envelope(exc.code, exc.message, _STATUS.get(exc.code, 400))
+        response = envelope(exc.code, exc.message, _STATUS.get(exc.code, 400))
+        if isinstance(exc, RateLimited):
+            response.headers["Retry-After"] = str(exc.retry_after_s)
+        return response
 
 
 def internal_error_response() -> JSONResponse:

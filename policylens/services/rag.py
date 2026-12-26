@@ -3,16 +3,17 @@
 import uuid
 
 from policylens.domain.errors import UpstreamUnavailable
-from policylens.domain.models import Answer, ChunkedDocument, IndexResult, SearchResult
+from policylens.domain.models import Answer, ChunkedDocument, DocumentRef, IndexResult, SearchResult
 from policylens.domain.ports import LLM, Chunker, Embedder, VectorStore
 
 SYSTEM_PROMPT = "You answer questions using only the provided context."
 FALLBACK_ANSWER = "I can't answer that right now. Please try again in a moment."
 
 
-def chunk_id(source_id: str, index: int) -> str:
-    """Stable id, so re-ingesting the same source overwrites instead of duplicating."""
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{source_id}:{index}"))
+def chunk_id(document_id: uuid.UUID, index: int) -> str:
+    """Stable per document, so re-ingesting a document overwrites its own chunks and nobody else's (two
+    users' files with the same name never share ids)."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"document:{document_id}:{index}"))
 
 
 def build_messages(question: str, contexts: list[str]) -> list[dict[str, str]]:
@@ -43,23 +44,31 @@ class RagService:
         self._store = store
         self._llm = llm
 
-    async def load(self, pdf_path: str, source_id: str) -> ChunkedDocument:
-        return ChunkedDocument(chunks=await self._chunker.chunk(pdf_path), source_id=source_id)
+    async def load(self, pdf_path: str, ref: DocumentRef) -> ChunkedDocument:
+        return ChunkedDocument(chunks=await self._chunker.chunk(pdf_path), ref=ref)
 
     async def index(self, doc: ChunkedDocument) -> IndexResult:
         if not doc.chunks:
             return IndexResult(ingested=0)
         vectors = await self._index_embedder.embed(doc.chunks)
-        ids = [chunk_id(doc.source_id, i) for i in range(len(doc.chunks))]
-        payloads = [{"source": doc.source_id, "text": text} for text in doc.chunks]
+        ref = doc.ref
+        ids = [chunk_id(ref.document_id, i) for i in range(len(doc.chunks))]
+        owner = {"user_id": str(ref.user_id), "policy_id": str(ref.policy_id), "document_id": str(ref.document_id)}
+        payloads = [{**owner, "source": ref.source, "text": text} for text in doc.chunks]
         await self._store.upsert(ids, vectors, payloads)
         return IndexResult(ingested=len(doc.chunks))
 
-    async def search(self, question: str, top_k: int) -> SearchResult:
+    async def forget(self, user_id: uuid.UUID) -> None:
+        """Remove every chunk the user owns."""
+        await self._store.delete_for_user(user_id)
+
+    async def search(
+        self, question: str, top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
+    ) -> SearchResult:
         vector = (await self._embedder.embed([question]))[0]
         contexts: list[str] = []
         sources: list[str] = []
-        for payload in await self._store.search(vector, top_k):
+        for payload in await self._store.search(vector, top_k, user_id=user_id, policy_id=policy_id):
             text = payload.get("text") or ""
             if not text:
                 continue
@@ -73,10 +82,13 @@ class RagService:
         text = await self._llm.complete(build_messages(question, found.contexts), max_tokens=1024, temperature=0.2)
         return Answer(answer=text, sources=found.sources, num_contexts=len(found.contexts))
 
-    async def ask(self, question: str, top_k: int) -> Answer:
-        """Search, then answer. If a provider is down or too slow, reply with the fallback instead of failing."""
+    async def ask(
+        self, question: str, top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
+    ) -> Answer:
+        """Search the user's own chunks, then answer. If a provider is down or too slow, reply with the
+        fallback instead of failing."""
         try:
-            found = await self.search(question, top_k)
+            found = await self.search(question, top_k, user_id=user_id, policy_id=policy_id)
         except UpstreamUnavailable:
             return Answer(answer=FALLBACK_ANSWER, sources=[], num_contexts=0, degraded=True)
         try:

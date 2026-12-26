@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 
 from tests.visitors import API, OpenSite, Site, Visitor, session_cookie, token_hash
 
@@ -36,11 +36,13 @@ PUBLIC = {("GET", f"{API}/health"), ("POST", f"{API}/session")}
 
 
 def api_routes(site: Site) -> list[tuple[str, str]]:
+    """Every (method, path) the app serves under /api/v1, including routes of included routers."""
     found: list[tuple[str, str]] = []
-    for route in site.app.routes:
-        if isinstance(route, APIRoute) and route.path.startswith(API):
-            found.extend((method, route.path) for method in sorted((route.methods or set()) - {"HEAD", "OPTIONS"}))
-    assert found
+    for route in iter_route_contexts(site.app.routes):
+        path = route.path or ""
+        if isinstance(route.original_route, APIRoute) and path.startswith(API):
+            found.extend((method, path) for method in sorted((route.methods or set()) - {"HEAD", "OPTIONS"}))
+    assert len(found) >= 6
     return found
 
 

@@ -62,6 +62,8 @@ class Visitor:
     ip: str
     token: str | None = None
     responses: list[httpx.Response] = field(default_factory=list)
+    # Every token this visitor was given, so the fixture can clean up after the test.
+    tokens: list[str] = field(default_factory=list)
 
     async def request(
         self,
@@ -83,6 +85,8 @@ class Visitor:
         if (set_cookie := session_cookie(response)) is not None:
             value, header = set_cookie
             self.token = None if (not value or "max-age=0" in header.lower()) else value
+            if self.token:
+                self.tokens.append(self.token)
         return response
 
     async def start(self) -> httpx.Response:
@@ -124,9 +128,22 @@ class Site:
     qdrant_url: str
     collection: str
     redis_url: str
+    visitors: list[Visitor] = field(default_factory=list)
 
     def visitor(self, ip: str | None = None) -> Visitor:
-        return Visitor(self.http, ip or random_ip())
+        visitor = Visitor(self.http, ip or random_ip())
+        self.visitors.append(visitor)
+        return visitor
+
+    async def clean_up(self) -> None:
+        """Purge every session the test's visitors started (files, vectors, counters and rows)."""
+        sessions = getattr(self.app.state, "sessions", None)
+        if sessions is None:
+            return
+        for token in {t for v in self.visitors for t in v.tokens}:
+            row = await self.session_row(token)
+            if row is not None:
+                await sessions.purge(row["user_id"])
 
     async def session_row(self, token: str) -> dict[str, Any] | None:
         async with self.db.connect() as conn:
@@ -226,7 +243,7 @@ def open_site(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, migrated_db_url: 
                 app.router.lifespan_context(app),
                 httpx.AsyncClient(transport=transport, base_url="https://testserver") as http,
             ):
-                yield Site(
+                site = Site(
                     app=app,
                     http=http,
                     db=db,
@@ -235,6 +252,10 @@ def open_site(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, migrated_db_url: 
                     collection=settings.qdrant_collection,
                     redis_url=settings.redis_url,
                 )
+                try:
+                    yield site
+                finally:
+                    await site.clean_up()
         finally:
             await db.dispose()
 

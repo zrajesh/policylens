@@ -1,5 +1,7 @@
 """Request and response bodies of the HTTP API."""
 
+import uuid
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -14,6 +16,21 @@ class EventAccepted(BaseModel):
     event_id: str
 
 
+class UploadAccepted(BaseModel):
+    event_id: str
+    policy_id: uuid.UUID
+    document_id: uuid.UUID
+
+
 class RunStatus(BaseModel):
     status: str
     output: Any = None
+
+
+class SessionOut(BaseModel):
+    """The visitor's anonymous session. The token itself is only ever in the httpOnly cookie."""
+
+    expires_at: datetime
+    retention_days: int
+    policy_count: int
+    policy_limit: int

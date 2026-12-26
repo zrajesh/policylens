@@ -11,8 +11,10 @@ from policylens.core.settings import Settings
 from policylens.domain.errors import ServiceError
 from policylens.domain.models import Answer, ChunkedDocument, IndexResult
 from policylens.services.ingest import INGEST_EVENT
+from policylens.services.jobs import ingest_request, keep_if_owner_exists, run_question
 from policylens.services.query import QUERY_EVENT
 from policylens.services.rag import RagService
+from policylens.services.sessions import SessionService, SweepResult
 
 
 def build_inngest_client(settings: Settings) -> inngest.Inngest:
@@ -37,33 +39,48 @@ async def _once[T](operation: Callable[[], Awaitable[T]]) -> T:
         raise inngest.NonRetriableError(exc.message) from exc
 
 
-def build_functions(client: inngest.Inngest, rag: Callable[[], RagService]) -> list[inngest.Function[Any]]:
+async def _parsed[T](parse: Callable[[Any], T], data: Any) -> T:
+    return parse(data)
+
+
+def build_functions(
+    client: inngest.Inngest, rag: Callable[[], RagService], sessions: Callable[[], SessionService]
+) -> list[inngest.Function[Any]]:
     @client.create_function(
         fn_id="RAG: Ingest PDF",
         trigger=inngest.TriggerEvent(event=INGEST_EVENT),
         throttle=inngest.Throttle(limit=2, period=datetime.timedelta(minutes=1)),
-        rate_limit=inngest.RateLimit(limit=1, period=datetime.timedelta(hours=4), key="event.data.source_id"),
+        # Per document, not per file name: two people's files with the same name are different documents.
+        rate_limit=inngest.RateLimit(limit=1, period=datetime.timedelta(hours=4), key="event.data.document_id"),
     )
     async def ingest_pdf(ctx: inngest.Context):
-        data = ctx.event.data
-        pdf_path = str(data["pdf_path"])
-        source_id = str(data.get("source_id") or pdf_path)
+        request = await _once(lambda: _parsed(ingest_request, ctx.event.data))
         doc = await ctx.step.run(
-            "load-and-chunk", lambda: _once(lambda: rag().load(pdf_path, source_id)), output_type=ChunkedDocument
+            "load-and-chunk",
+            lambda: _once(lambda: rag().load(request.pdf_path, request.ref)),
+            output_type=ChunkedDocument,
         )
         result = await ctx.step.run(
-            "embed-and-upsert", lambda: _once(lambda: rag().index(doc)), output_type=IndexResult
+            "embed-and-upsert",
+            lambda: _once(lambda: keep_if_owner_exists(rag(), sessions().is_live_owner, doc)),
+            output_type=IndexResult,
         )
         return result.model_dump()
 
     @client.create_function(fn_id="RAG: Query PDF", trigger=inngest.TriggerEvent(event=QUERY_EVENT))
     async def query_pdf(ctx: inngest.Context):
         data = ctx.event.data
-        question = str(data["question"])
-        top_k = int(data.get("top_k", 5))
         answer = await ctx.step.run(
-            "search-and-answer", lambda: _once(lambda: rag().ask(question, top_k)), output_type=Answer
+            "search-and-answer", lambda: _once(lambda: run_question(rag(), data)), output_type=Answer
         )
         return answer.model_dump()
 
-    return [ingest_pdf, query_pdf]
+    # Anonymous data is deleted 7 days after its session started (feature 1.0).
+    @client.create_function(fn_id="Sessions: sweep expired", trigger=inngest.TriggerCron(cron="0 * * * *"))
+    async def sweep_sessions(ctx: inngest.Context):
+        result = await ctx.step.run(
+            "purge-expired-sessions", lambda: _once(lambda: sessions().sweep()), output_type=SweepResult
+        )
+        return result.model_dump()
+
+    return [ingest_pdf, query_pdf, sweep_sessions]

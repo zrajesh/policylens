@@ -180,10 +180,17 @@ async def test_deleting_a_user_removes_their_data_but_keeps_the_audit_trail(sess
     await session.execute(delete(User).where(User.id == user.id))
     session.expunge_all()
 
-    for table in (Policy, Document, PolicyField, Session):
-        count = await session.scalar(select(func.count()).select_from(table))
+    # Only this user's rows are counted: other tests may have committed rows of their own.
+    owned = {
+        Policy: Policy.user_id == user.id,
+        Document: Document.user_id == user.id,
+        PolicyField: PolicyField.policy_id == policy.id,
+        Session: Session.user_id == user.id,
+    }
+    for table, mine in owned.items():
+        count = await session.scalar(select(func.count()).select_from(table).where(mine))
         assert count == 0, f"{table.__tablename__} rows survived account deletion"
-    audit = (await session.scalars(select(AuditLog))).one()
+    audit = (await session.scalars(select(AuditLog).where(AuditLog.resource_id == str(user.id)))).one()
     assert audit.actor_id is None
     assert audit.action == "account.delete"
 
@@ -201,7 +208,7 @@ async def test_deleting_a_document_or_policy_unlinks_dependents(session: AsyncSe
     await session.execute(delete(Policy).where(Policy.id == policy.id).returning(Policy.id))
     session.expunge_all()
 
-    assert await session.scalar(select(func.count()).select_from(PolicyField)) == 0
+    assert await session.scalar(select(func.count()).select_from(PolicyField).where(PolicyField.id == field.id)) == 0
     kept = await session.get(Conversation, convo.id)
     assert kept is not None and kept.policy_id is None
 

@@ -10,6 +10,7 @@ import io
 import json
 import os
 import random
+import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,8 @@ from policylens.adapters.registry import CAPABILITIES, PROVIDER_KEYS, Providers,
 from policylens.adapters.resilience import Retry, RetryPolicy
 from policylens.core.settings import Settings
 from policylens.domain.errors import UpstreamUnavailable
+from policylens.domain.models import DocumentRef
+from tests.fakes import USER_A, OwnedMemoryStore
 
 EICAR = rb"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
@@ -62,18 +65,7 @@ def no_keys(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Settings:
     return Settings()
 
 
-class MemoryStore:
-    def __init__(self) -> None:
-        self.points: list[tuple[list[float], dict[str, Any]]] = []
-
-    async def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict[str, Any]]) -> None:
-        self.points.extend(zip(vectors, payloads, strict=True))
-
-    async def search(self, vector: list[float], top_k: int) -> list[dict[str, Any]]:
-        def score(v: list[float]) -> float:
-            return sum(a * b for a, b in zip(v, vector, strict=True))
-
-        return [p for _, p in sorted(self.points, key=lambda pt: -score(pt[0]))][:top_k]
+MemoryStore = OwnedMemoryStore
 
 
 # 1. No keys: simulators everywhere -------------------------------------------------------------
@@ -168,9 +160,10 @@ async def test_ingest_and_answer_run_on_simulators(no_keys: Settings) -> None:
     pdf.parent.mkdir(parents=True, exist_ok=True)
     pdf.write_bytes(synthetic_pdf("Ambulance cover up to 2000 rupees per hospitalisation"))
     try:
-        doc = await rag.load(str(pdf), "acceptance-0-3.pdf")
+        ref = DocumentRef(user_id=USER_A, policy_id=uuid.uuid4(), document_id=uuid.uuid4(), source="acceptance-0-3.pdf")
+        doc = await rag.load(str(pdf), ref)
         assert (await rag.index(doc)).ingested >= 1
-        found = await rag.search("ambulance cover", 3)
+        found = await rag.search("ambulance cover", 3, user_id=USER_A)
         assert found.sources == ["acceptance-0-3.pdf"]
         answer = await rag.answer("What is the ambulance cover?", found)
         assert "Ambulance cover" in answer.answer

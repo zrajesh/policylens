@@ -6,6 +6,8 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.visitors import OpenSite
+
 
 @pytest.fixture()
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
@@ -60,12 +62,17 @@ def test_unhandled_error_uses_envelope_without_stack_trace(client: TestClient) -
     assert "Traceback" not in r.text
 
 
-def test_http_and_validation_errors_use_envelope(client: TestClient) -> None:
-    r = client.post("/api/v1/query", json={"question": ""})
-    assert r.status_code == 422
-    assert r.json()["error"]["code"] == "validation_error"
-    r = client.get("/api/v1/runs/bad id!")
-    assert r.json()["error"]["code"]
+@pytest.mark.integration
+async def test_http_and_validation_errors_use_envelope(open_site: OpenSite) -> None:
+    # Since 1.0 every resource needs a session, so the visitor starts one first.
+    async with open_site() as site:
+        visitor = site.visitor()
+        await visitor.start()
+        r = await visitor.request("POST", "/api/v1/query", json={"question": ""})
+        assert r.status_code == 422
+        assert r.json()["error"]["code"] == "validation_error"
+        r = await visitor.request("GET", "/api/v1/runs/bad id!")
+        assert r.json()["error"]["code"]
 
 
 def test_layers_exist() -> None:

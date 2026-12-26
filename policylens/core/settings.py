@@ -36,6 +36,20 @@ def _env_int(name: str, default: int) -> int:
 
 
 ENVIRONMENTS = frozenset({"development", "test", "staging", "production"})
+JOBS_PROVIDERS = frozenset({"inngest", "simulator"})
+SIMULATOR_ENVIRONMENTS = frozenset({"development", "test"})
+
+
+@dataclass(frozen=True)
+class RateLimits:
+    """Requests allowed per window (feature 1.0). Counted per session and per IP."""
+
+    window_s: int = field(default_factory=lambda: _env_int("RATE_WINDOW_S", 3600))
+    uploads_per_session: int = field(default_factory=lambda: _env_int("RATE_UPLOADS_PER_SESSION", 10))
+    uploads_per_ip: int = field(default_factory=lambda: _env_int("RATE_UPLOADS_PER_IP", 30))
+    questions_per_session: int = field(default_factory=lambda: _env_int("RATE_QUESTIONS_PER_SESSION", 60))
+    questions_per_ip: int = field(default_factory=lambda: _env_int("RATE_QUESTIONS_PER_IP", 200))
+    sessions_per_ip: int = field(default_factory=lambda: _env_int("RATE_SESSIONS_PER_IP", 20))
 
 
 @dataclass(frozen=True)
@@ -55,6 +69,16 @@ class Settings:
     db_pool_size: int = field(default_factory=lambda: _env_int("DB_POOL_SIZE", 5))
     db_statement_timeout_ms: int = field(default_factory=lambda: _env_int("DB_STATEMENT_TIMEOUT_MS", 5000))
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"), repr=False)
+    # Rate limiting must never hold a request up: past this, Redis counts as down and limits fail open.
+    redis_timeout_s: float = field(default_factory=lambda: _env_float("REDIS_TIMEOUT_S", 0.5))
+    rate_limits: RateLimits = field(default_factory=RateLimits)
+    # Policies one anonymous session may keep (feature 1.0).
+    session_policy_limit: int = field(default_factory=lambda: _env_int("SESSION_POLICY_LIMIT", 3))
+    # Behind a reverse proxy the client address is the last X-Forwarded-For entry. Off by default, so a
+    # client can't pick its own address to dodge per-IP limits.
+    trust_proxy: bool = field(default_factory=lambda: _env("TRUST_PROXY", "0") == "1")
+    # Where jobs run: "inngest", or "simulator" (in-process, development and test only).
+    jobs_provider: str = field(default_factory=lambda: _env("JOBS_PROVIDER", "inngest").strip().lower())
     s3_endpoint_url: str = field(default_factory=lambda: _env("S3_ENDPOINT_URL", "http://localhost:9000"))
     qdrant_url: str = field(default_factory=lambda: _env("QDRANT_URL", "http://localhost:6333"))
     qdrant_collection: str = field(default_factory=lambda: _env("QDRANT_COLLECTION", "docs"))
@@ -111,6 +135,14 @@ class Settings:
             raise ConfigError("LLM_COMPLETE_TIMEOUT_S must be between 1 and 300 seconds")
         if self.environment not in ENVIRONMENTS:
             raise ConfigError(f"APP_ENV must be one of {', '.join(sorted(ENVIRONMENTS))}, not {self.environment!r}")
+        if self.jobs_provider not in JOBS_PROVIDERS:
+            raise ConfigError(f"JOBS_PROVIDER must be inngest or simulator, not {self.jobs_provider!r}")
+        if self.jobs_provider == "simulator" and self.environment not in SIMULATOR_ENVIRONMENTS:
+            raise ConfigError("JOBS_PROVIDER=simulator runs jobs in-process and is only for development and test")
+        if self.session_policy_limit < 1:
+            raise ConfigError("SESSION_POLICY_LIMIT must be at least 1")
+        if min(vars(self.rate_limits).values()) < 1:
+            raise ConfigError("Every RATE_* limit and RATE_WINDOW_S must be at least 1")
         if not self.inngest_dev:
             missing = [
                 name
