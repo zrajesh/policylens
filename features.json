@@ -156,12 +156,12 @@
         "Uploads and questions are rate limited per session and per IP (429 with Retry-After), and a session is capped at 3 policies",
         "The UI says plainly: no account needed, files are deleted after 7 days, data is private to this browser"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Independent evaluator PASS at 50c7375 (2026-12-26, second evaluation): acceptance tests failed at f9058df; 382 pytest, 79 vitest, 121 e2e with axe, CI green; two cookie jars on simulator and real Inngest paths: cross-session 404s, 401 without session, token absent from logs/URLs/storage, purge and sweep complete, 429 with Retry-After, cap of 3, Inngest holds only ids.",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Evaluation 1 FAIL (927c7fd): Inngest kept document text, questions and answers past Delete my data; failed uploads used policy slots; Retry offered for the cap error; limiter charged refused requests. All fixed in f8a8117..50c7375. Evaluation 2 minors: GET /runs passes Inngest's failed-run output (with a Python traceback) to the client; the delete dialog fades in semi-transparent; uploads are stored and hashed before the rate limit check; the Inngest dev server caches run status for ~15 s.",
       "mvp": true,
       "deferred": false
     },

@@ -1,8 +1,8 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-26T10:41Z
-Last run: 2026-12-20T22:20Z
+Lock:
+Last run: 2026-12-26T12:07Z
 No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
@@ -36,7 +36,7 @@ Details and acceptance criteria are in `features.json`.
 
 | Phase | Scope | State |
 |---|---|---|
-| 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | in progress (0.1, 0.4 pass) |
+| 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | in progress (0.1, 0.2, 0.3, 0.4 pass) |
 | 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | not started |
 | 2 | Quality: hybrid + rerank, exclusion-aware retrieval, semantic cache, tracing and redaction, feedback | not started |
 | 3 | Claims: claim readiness, bill check, compare, Hindi, ops console | not started |
@@ -50,6 +50,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 |---|---|---|
 | 2026-12-20 21:10 | 0.2, 0.4 | 0.4 PASS (evaluator). 0.2 FAIL ×3 on schema per-user isolation (attempts 1); all findings fixed in f4f0e4a, CI green, needs re-evaluation |
 | 2026-12-26 10:10 | 0.3, 0.5 | 0.3: evaluations 1 and 2 FAIL, findings fixed in cd3a01b and 74efe97; evaluation 3 PASS (the PASS another run recorded in c66a24c is the one kept). 0.5: built (08f6ae8, CI green), evaluation 1 FAIL on the rail overflowing short viewports; findings in features.json notes. The run stopped early: a concurrent run took the lock at 10:41Z. |
+| 2026-12-26 10:41 | 0.3, 0.5, 1.0 | 0.3 PASS (evaluator). 0.5 evaluation 2 FAIL (tab bar hidden while focused, no way into the app from '/'); both fixed along with the rail overflow from evaluation 1, attempts 1, re-evaluate next. 1.0 built (anonymous sessions, Delete my data, sweep, limits, ids-only job queue); evaluation 1 FAIL (Inngest kept user content), fixed; evaluation 2 PASS. |
 
 ## Blockers
 
