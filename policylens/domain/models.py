@@ -198,6 +198,8 @@ class IndexTarget(BaseModel):
     document_id: uuid.UUID
     storage_key: str
     filename: str | None
+    # The SHA-256 checked when the upload completed: ingestion reads only bytes that match it.
+    sha256: str | None = None
 
 
 class AnswerRef(BaseModel):

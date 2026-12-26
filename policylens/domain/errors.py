@@ -46,6 +46,7 @@ class PolicyLimitReached(ServiceError):
     code = "policy_limit_reached"
 
 
+LINK_EXPIRED_MESSAGE = "The upload link expired before the file arrived. Add the file again."
 DUPLICATE_MESSAGE = "You've already added this file. Ask about it on the Ask page, or add a different file."
 
 

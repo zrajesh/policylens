@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import PurePath
 
 from policylens.domain.errors import (
+    LINK_EXPIRED_MESSAGE,
     DuplicateDocument,
     FileTooLarge,
     HashMismatch,
@@ -24,7 +25,15 @@ from policylens.domain.errors import (
     UploadMissing,
     UploadRejected,
 )
-from policylens.domain.models import AnonymousSession, ExistingDocument, UploadAccepted, UploadLink, UploadTicket
+from policylens.domain.models import (
+    Acceptance,
+    AnonymousSession,
+    ExistingDocument,
+    PendingUpload,
+    UploadAccepted,
+    UploadLink,
+    UploadTicket,
+)
 from policylens.domain.ports import DocumentUploads, JobQueue, ObjectStorage
 from policylens.services.limits import UsageLimits
 from policylens.services.policies import POLICY_NOT_FOUND, canonical_uuid
@@ -41,18 +50,32 @@ NOT_A_PDF = "Only PDF files can be added. Choose the policy document as a PDF."
 NOT_A_PDF_INSIDE = "This file isn't a PDF, even though its name says so. Choose the policy document as a PDF."
 CHANGED_ON_THE_WAY = "The file changed on the way: its checksum doesn't match the file you chose. Upload it again."
 NOT_RECEIVED = "We haven't received the file yet. Wait for the upload to finish, then try again."
-LINK_EXPIRED = "The upload link expired before the file arrived. Add the file again."
-ALREADY_CLOSED = "This upload was turned down, so it can't be completed. Add the file again."
+LINK_EXPIRED = LINK_EXPIRED_MESSAGE
+ALREADY_CLOSED = "This upload was already checked and can't be completed again. Add the file again."
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 
 
+def _rounded(value: float) -> str:
+    return f"{value:.1f}".removesuffix(".0")
+
+
 def human_size(size: int) -> str:
     if size >= 1024 * 1024:
-        return f"{size / (1024 * 1024):g} MB"
+        return f"{_rounded(size / (1024 * 1024))} MB"
     if size >= 1024:
-        return f"{size / 1024:g} KB"
+        return f"{_rounded(size / 1024)} KB"
     return f"{size} bytes"
+
+
+def upload_key(user_id: uuid.UUID) -> str:
+    """Where the browser PUTs a file: written only through a signed link, never read once checked."""
+    return f"uploads/{user_id}/{uuid.uuid4().hex}.pdf"
+
+
+def kept_key(user_id: uuid.UUID) -> str:
+    """Where a checked file is kept: no upload link can ever write here."""
+    return f"documents/{user_id}/{uuid.uuid4().hex}.pdf"
 
 
 def display_name(filename: str) -> str:
@@ -110,6 +133,7 @@ class UploadService:
         queue: JobQueue,
         limits: UsageLimits,
         max_bytes: int,
+        policy_limit: int,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._documents = documents
@@ -117,6 +141,7 @@ class UploadService:
         self._queue = queue
         self._limits = limits
         self._max_bytes = max_bytes
+        self._policy_limit = policy_limit
         self._clock = clock
 
     async def start(
@@ -141,7 +166,7 @@ class UploadService:
         if (found := await self._documents.existing(session.user_id, sha256)) is not None:
             raise duplicate(found)
         await self._limits.check_upload(session.id, ip)
-        storage_key = f"documents/{uuid.uuid4().hex}.pdf"
+        storage_key = upload_key(session.user_id)
         expires_at = self._clock() + LINK_TTL
         document_id = await self._documents.declare(
             session.user_id,
@@ -151,6 +176,7 @@ class UploadService:
             sha256=sha256,
             size_bytes=size_bytes,
             expires_at=expires_at,
+            limit=self._policy_limit,
             request_id=request_id,
         )
         if document_id is None:
@@ -176,24 +202,9 @@ class UploadService:
         if pending.status != AWAITING_UPLOAD:
             # Already kept: completing again is a harmless retry and queues nothing more.
             return UploadAccepted(event_id=None, policy_id=pending.policy_id, document_id=document_id)
-        try:
-            content = await self._storage.get(pending.storage_key)
-        except NotFound:
-            if pending.upload_expires_at is not None and pending.upload_expires_at <= self._clock():
-                await self._documents.reject(user_id, document_id, LINK_EXPIRED)
-                raise UploadMissing(LINK_EXPIRED) from None
-            raise UploadMissing(NOT_RECEIVED) from None
-        try:
-            check_arrived(
-                content, declared_size=pending.size_bytes, declared_sha256=pending.sha256, limit=self._max_bytes
-            )
-        except UploadRejected as rejected:
-            await self._storage.delete(pending.storage_key)
-            await self._documents.reject(user_id, document_id, rejected.message)
-            raise
-        outcome = await self._documents.accept(user_id, document_id, request_id=request_id)
+        content = await self._arrived(user_id, pending)
+        outcome = await self._keep(user_id, pending, content, request_id)
         if outcome.duplicate_of is not None:
-            await self._storage.delete(pending.storage_key)
             raise duplicate(outcome.duplicate_of)
         if not outcome.accepted:
             # Another complete for this document got there first.
@@ -206,3 +217,41 @@ class UploadService:
             await self._documents.reopen(user_id, document_id)
             raise
         return UploadAccepted(event_id=event_id, policy_id=pending.policy_id, document_id=document_id)
+
+    async def _arrived(self, user_id: uuid.UUID, pending: PendingUpload) -> bytes:
+        """The file that reached storage, once it passed every check. A rejected file is deleted."""
+        try:
+            content = await self._storage.get(pending.storage_key)
+        except NotFound:
+            if pending.upload_expires_at is not None and pending.upload_expires_at <= self._clock():
+                await self._documents.reject(user_id, pending.document_id, LINK_EXPIRED)
+                raise UploadMissing(LINK_EXPIRED) from None
+            raise UploadMissing(NOT_RECEIVED) from None
+        try:
+            check_arrived(
+                content, declared_size=pending.size_bytes, declared_sha256=pending.sha256, limit=self._max_bytes
+            )
+        except UploadRejected as rejected:
+            await self._storage.delete(pending.storage_key)
+            await self._documents.reject(user_id, pending.document_id, rejected.message)
+            raise
+        return content
+
+    async def _keep(
+        self, user_id: uuid.UUID, pending: PendingUpload, content: bytes, request_id: str | None
+    ) -> Acceptance:
+        """Write the checked bytes where no upload link can write, so what is ingested is what was
+        checked, then record that key. The upload object is deleted either way."""
+        final_key = kept_key(user_id)
+        await self._storage.put(final_key, content, PDF_TYPE)
+        try:
+            outcome = await self._documents.accept(
+                user_id, pending.document_id, storage_key=final_key, request_id=request_id
+            )
+        except BaseException:
+            await self._storage.delete(final_key)
+            raise
+        if not outcome.accepted:
+            await self._storage.delete(final_key)
+        await self._storage.delete(pending.storage_key)
+        return outcome

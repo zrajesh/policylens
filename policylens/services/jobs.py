@@ -7,6 +7,7 @@ file names, questions and answers never go there: jobs read them from Postgres a
 and write their results back to Postgres, all owned by the session's user.
 """
 
+import hashlib
 import logging
 import uuid
 from collections.abc import Mapping
@@ -85,7 +86,10 @@ class JobRunner:
             source=target.filename or "document.pdf",
         )
         try:
-            doc = await self._rag.load(await self._storage.get(target.storage_key), ref)
+            content = await self._storage.get(target.storage_key)
+            if target.sha256 is not None and hashlib.sha256(content).hexdigest() != target.sha256:
+                raise IngestionFailed("stored file does not match its checked hash")
+            doc = await self._rag.load(content, ref)
             if not doc.chunks:
                 raise IngestionFailed(UNREADABLE)
             result = await self._rag.index(doc)

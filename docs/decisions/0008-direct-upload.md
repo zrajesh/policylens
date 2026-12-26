@@ -29,17 +29,31 @@ Status: accepted. Reversible choices made while building 1.9. Replaces the `POST
   declared) and `documents.upload_expires_at`. Audit actions are `document.create` and
   `document.upload`, with `resource_type 'document'`, ids only. If the event can't be queued, complete
   is undone (status back to `awaiting_upload`, audit entry removed), so it can be retried.
-- **Storage keys** are `documents/<random hex>.pdf` and hold no user id or name. Ingestion, policy
-  delete and session purge read and delete files through the storage adapter, so files live in R2 (or
-  the simulator), not on the API's disk. `UPLOAD_DIR` is gone.
+- **Two keys per file.** The browser PUTs to `uploads/<user_id>/<random hex>.pdf`. Complete checks the
+  bytes it read and writes exactly those bytes to `documents/<user_id>/<random hex>.pdf`, which no link
+  can write to, records that key, and deletes the upload object. A PUT to the still-valid link after
+  complete only creates an object nobody reads. Ingestion also re-checks the SHA-256 of what it reads
+  and fails the document on a mismatch. Keys carry the user id as a per-user prefix (PRD 7.1), never a
+  name. Ingestion, policy delete and session purge read and delete files through the storage adapter,
+  so files live in R2 (or the simulator), not on the API's disk. `UPLOAD_DIR` is gone.
+- **Failed and abandoned uploads free their slot.** A policy whose every document failed (rejected,
+  duplicate, or expired) is marked `failed`, and failed policies don't count toward the cap. An upload
+  whose link expired without complete is failed under the owner's lock before every cap check
+  (create policy, declare), so a closed tab or a dropped connection never locks a session out. A failed
+  policy given a new file counts again and is checked against the cap. In the app, a refused upload
+  deletes its policy; if that delete fails too (offline), the next attempt reuses and renames that
+  policy instead of adding another. An empty policy whose create response was lost still holds its
+  slot until it is deleted (1.14 lists policies).
 - **Simulator.** Locally the storage simulator stands in for R2 at `/_sim/storage/{key}` (PUT and GET).
   It is mounted outside `/api/v1`, only when storage runs on its simulator, and checks the link's HMAC,
   expiry, method and content type the way R2 checks a presigned URL. `SIM_STORAGE_URL` defaults to the
   relative `/_sim/storage`, so the browser sends the file to its own origin and the Vite dev and preview
   servers proxy `/_sim` to the API process. Storage takes objects up to 4 × the upload limit, so
   complete is what refuses an oversized file with a clear reason.
+- **Deployment.** The R2 bucket needs a CORS rule allowing `PUT` with `Content-Type` from the app's
+  origin, and lifecycle rules expiring `uploads/` objects after a day.
 - **Known limits.** Complete reads the whole object (up to 25 MB) to hash it, under the background
-  storage budget (30 s per attempt), not the 2 s request-path budget. A PUT that lands after its policy
-  was deleted leaves an orphan object with no row; in R2 a lifecycle rule on `documents/` (objects older
-  than a day without a row) is the follow-up, with the deployment configuration (4.x). A presigned PUT
+  storage budget (30 s per attempt), not the 2 s request-path budget. A PUT that lands after complete or
+  after its policy was deleted leaves an orphan under `uploads/`, which the lifecycle rule removes (the
+  simulator keeps it). A presigned PUT
   can't cap the size in R2, which is why complete re-checks it.

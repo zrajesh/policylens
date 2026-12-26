@@ -87,7 +87,9 @@ def create_app(settings: Settings) -> FastAPI:
         )
     else:
         queue = InngestJobQueue(client, settings.inngest_api_base)
-    uploads = UploadService(SqlDocumentUploads(db), storage, queue, limits, settings.max_upload_bytes)
+    uploads = UploadService(
+        SqlDocumentUploads(db), storage, queue, limits, settings.max_upload_bytes, settings.session_policy_limit
+    )
     queries = QueryService(queue, limits, conversations)
     policies = PolicyService(SqlPolicyLibrary(db), storage, vectors, settings.session_policy_limit)
 

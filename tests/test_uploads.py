@@ -76,7 +76,7 @@ class World:
         self.clock = Clock()
         self.sessions = {USER_A: anon_session(USER_A), USER_B: anon_session(USER_B)}
         self.service = UploadService(
-            self.documents, self.storage, self.queue, usage(per_session), max_bytes, clock=self.clock
+            self.documents, self.storage, self.queue, usage(per_session), max_bytes, 3, clock=self.clock
         )
 
     async def start(self, content: bytes = PDF, user: uuid.UUID = USER_A, **overrides: object) -> UploadTicket:
@@ -114,7 +114,7 @@ async def test_start_declares_a_document_and_signs_a_ten_minute_put_link() -> No
     assert ticket.upload.headers == {"Content-Type": "application/pdf"}
     assert ticket.upload.expires_at == NOW + timedelta(minutes=10)
     row = world.row(ticket)
-    assert str(row["storage_key"]).startswith("documents/") and str(row["storage_key"]).endswith(".pdf")
+    assert str(row["storage_key"]).startswith(f"uploads/{USER_A}/") and str(row["storage_key"]).endswith(".pdf")
     assert str(row["storage_key"]) in ticket.upload.url
     assert f"expires_s={int(LINK_TTL.total_seconds())}" in ticket.upload.url
     assert (row["filename"], row["size_bytes"], row["sha256"]) == ("Policy wording.pdf", len(PDF), sha(PDF))
@@ -216,6 +216,22 @@ async def test_complete_keeps_the_file_and_queues_only_ids() -> None:
     assert data == {"user_id": str(USER_A), "policy_id": str(POLICY_A), "document_id": str(ticket.document_id)}
     assert world.row(ticket)["status"] == "uploaded"
     assert ("document.upload", ticket.document_id, "req-2") in world.documents.audit
+    # The checked bytes are kept under a new key no upload link can reach; the upload key is emptied.
+    kept = str(world.row(ticket)["storage_key"])
+    assert kept.startswith(f"documents/{USER_A}/")
+    assert world.storage.objects == {kept: PDF}
+
+
+async def test_a_put_to_the_link_after_complete_cannot_change_the_kept_file() -> None:
+    world = World()
+    ticket = await world.start()
+    upload = world.arrive(ticket, PDF)
+    await world.complete(ticket)
+    kept = str(world.row(ticket)["storage_key"])
+    world.storage.objects[upload] = b"MZ" + b"x" * 5000  # the link is still valid for a while
+    assert world.storage.objects[kept] == PDF
+    await world.complete(ticket)  # a retry changes nothing either
+    assert world.storage.objects[kept] == PDF
 
 
 async def test_complete_before_the_file_arrives_changes_nothing() -> None:
@@ -283,6 +299,7 @@ async def test_a_duplicate_that_raced_past_the_declaration_is_reported_on_comple
     assert caught.value.details == {"policy_id": str(POLICY_A), "document_id": str(a.document_id)}
     assert world.row(b)["status"] == "failed"
     assert key_b not in world.storage.objects
+    assert list(world.storage.objects) == [world.row(a)["storage_key"]]
     assert len(world.queue.sent) == 1
 
 
@@ -335,6 +352,9 @@ def test_a_malformed_document_id_is_not_found(raw: str) -> None:
         parse_document_id(raw)
 
 
-@pytest.mark.parametrize(("size", "text"), [(25 * 1024 * 1024, "25 MB"), (64 * 1024, "64 KB"), (10, "10 bytes")])
+@pytest.mark.parametrize(
+    ("size", "text"),
+    [(25 * 1024 * 1024, "25 MB"), (64 * 1024, "64 KB"), (10, "10 bytes"), (27_268_400, "26 MB"), (1_572_864, "1.5 MB")],
+)
 def test_sizes_read_plainly(size: int, text: str) -> None:
     assert human_size(size) == text

@@ -12,7 +12,14 @@ from sqlalchemy import ColumnElement, delete, exists, func, insert, select, tupl
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from policylens.db.tables import AuditLog, Conversation, Document, Message, Policy, User
-from policylens.domain.errors import DUPLICATE_MESSAGE, DuplicateDocument, NotFound, PolicyLimitReached, Unauthenticated
+from policylens.domain.errors import (
+    DUPLICATE_MESSAGE,
+    LINK_EXPIRED_MESSAGE,
+    DuplicateDocument,
+    NotFound,
+    PolicyLimitReached,
+    Unauthenticated,
+)
 from policylens.domain.models import (
     Acceptance,
     Answer,
@@ -40,10 +47,7 @@ _POLICY_STATUS = {"indexing": "processing", "ready": "ready", "failed": "failed"
 
 
 def policy_limit_message(limit: int) -> str:
-    return (
-        f"You can keep up to {limit} policies at a time. "
-        "To add another, delete one of them first."
-    )
+    return f"You can keep up to {limit} policies at a time. To add another, delete one of them first."
 
 
 def counted_policies(user_id: uuid.UUID) -> ColumnElement[bool]:
@@ -121,6 +125,32 @@ async def _check_cap(s: AsyncSession, user_id: uuid.UUID, limit: int) -> None:
         raise PolicyLimitReached(policy_limit_message(limit))
 
 
+async def _settle_policies(s: AsyncSession, user_id: uuid.UUID) -> None:
+    """A policy whose every document failed is failed too, so it no longer holds a slot."""
+    any_document = exists().where(Document.policy_id == Policy.id, Document.user_id == user_id)
+    any_alive = exists().where(Document.policy_id == Policy.id, Document.user_id == user_id, Document.status != FAILED)
+    await s.execute(
+        update(Policy)
+        .where(Policy.user_id == user_id, Policy.status != FAILED, any_document, ~any_alive)
+        .values(status=FAILED)
+    )
+
+
+async def _expire_abandoned(s: AsyncSession, user_id: uuid.UUID) -> None:
+    """Uploads whose link expired before complete was called fail, and free their policy's slot.
+    Run under the owner's lock before every cap check, so an abandoned upload never locks anyone out."""
+    await s.execute(
+        update(Document)
+        .where(
+            Document.user_id == user_id,
+            Document.status == AWAITING_UPLOAD,
+            Document.upload_expires_at <= func.now(),
+        )
+        .values(status=FAILED, error=LINK_EXPIRED_MESSAGE)
+    )
+    await _settle_policies(s, user_id)
+
+
 class SqlPolicyLibrary:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
@@ -128,6 +158,7 @@ class SqlPolicyLibrary:
     async def create(self, user_id: uuid.UUID, *, name: str, limit: int, request_id: str | None) -> PolicyView:
         async with self._sessions.begin() as s:
             await _lock_owner(s, user_id)
+            await _expire_abandoned(s, user_id)
             await _check_cap(s, user_id, limit)
             row = (await s.execute(insert(Policy).values(user_id=user_id, name=name).returning(*_POLICY_VIEW))).one()
             await _audit(s, user_id, "policy.create", row.id, request_id)
@@ -311,16 +342,26 @@ class SqlDocumentUploads:
         sha256: str,
         size_bytes: int,
         expires_at: datetime,
+        limit: int,
         request_id: str | None,
     ) -> uuid.UUID | None:
-        """A new document waiting for its file, or None when the policy is not this user's."""
+        """A new document waiting for its file, or None when the policy is not this user's. A failed
+        policy given a new file holds a slot again, so it is checked against the cap first."""
         async with self._sessions.begin() as s:
             await _lock_owner(s, user_id)
-            owned = await s.scalar(select(Policy.id).where(Policy.id == policy_id, Policy.user_id == user_id))
-            if owned is None:
+            await _expire_abandoned(s, user_id)
+            status = await s.scalar(
+                select(Policy.status).where(Policy.id == policy_id, Policy.user_id == user_id).with_for_update()
+            )
+            if status is None:
                 return None
             if (found := await _existing(s, user_id, sha256)) is not None:
                 raise DuplicateDocument.of(found.policy_id, found.document_id)
+            if status == FAILED:
+                await _check_cap(s, user_id, limit)
+                await s.execute(
+                    update(Policy).where(Policy.id == policy_id, Policy.user_id == user_id).values(status="processing")
+                )
             document_id: uuid.UUID = (
                 await s.execute(
                     insert(Document)
@@ -357,8 +398,11 @@ class SqlDocumentUploads:
             ).one_or_none()
         return PendingUpload.model_validate(row, from_attributes=True) if row else None
 
-    async def accept(self, user_id: uuid.UUID, document_id: uuid.UUID, *, request_id: str | None) -> Acceptance:
-        """Keep a checked file, unless the user already kept one with the same hash: then this one fails.
+    async def accept(
+        self, user_id: uuid.UUID, document_id: uuid.UUID, *, storage_key: str, request_id: str | None
+    ) -> Acceptance:
+        """Keep a checked file under `storage_key` (where the checked bytes were copied, out of reach of
+        the upload link), unless the user already kept one with the same hash: then this one fails.
         The owner's row lock orders concurrent completes, so two copies can't both be kept."""
         async with self._sessions.begin() as s:
             await _lock_owner(s, user_id)
@@ -377,11 +421,12 @@ class SqlDocumentUploads:
                     .where(Document.id == document_id, Document.user_id == user_id)
                     .values(status=FAILED, error=DUPLICATE_MESSAGE, upload_expires_at=None)
                 )
+                await _settle_policies(s, user_id)
                 return Acceptance(accepted=False, duplicate_of=found)
             await s.execute(
                 update(Document)
                 .where(Document.id == document_id, Document.user_id == user_id)
-                .values(status="uploaded", error=None)
+                .values(status="uploaded", error=None, storage_key=storage_key)
             )
             await _audit(s, user_id, "document.upload", document_id, request_id, "document")
         return Acceptance(accepted=True)
@@ -393,6 +438,7 @@ class SqlDocumentUploads:
                 .where(Document.id == document_id, Document.user_id == user_id, Document.status == AWAITING_UPLOAD)
                 .values(status=FAILED, error=reason, upload_expires_at=None)
             )
+            await _settle_policies(s, user_id)
 
     async def reopen(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
         """Undo an accept whose ingestion event could not be queued, its audit entry included, so
@@ -434,12 +480,21 @@ class SqlDocumentRepository:
         return OwnedDocument.model_validate(row, from_attributes=True) if row else None
 
     async def index_target(self, user_id: uuid.UUID, document_id: uuid.UUID) -> IndexTarget | None:
-        columns = (Document.user_id, Document.policy_id, Document.id, Document.storage_key, Document.filename)
+        columns = (
+            Document.user_id,
+            Document.policy_id,
+            Document.id,
+            Document.storage_key,
+            Document.filename,
+            Document.sha256,
+            Document.status,
+        )
         async with self._sessions() as s:
             row = (
                 await s.execute(select(*columns).where(Document.id == document_id, Document.user_id == user_id))
             ).one_or_none()
-        if row is None:
+        # A document still waiting for its file (or turned down) is never indexed.
+        if row is None or row.status == AWAITING_UPLOAD:
             return None
         return IndexTarget(
             user_id=row.user_id,
@@ -447,6 +502,7 @@ class SqlDocumentRepository:
             document_id=row.id,
             storage_key=row.storage_key,
             filename=row.filename,
+            sha256=row.sha256,
         )
 
     async def set_status(

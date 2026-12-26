@@ -119,6 +119,7 @@ class DocumentUploads(Protocol):
         sha256: str,
         size_bytes: int,
         expires_at: datetime,
+        limit: int,
         request_id: str | None,
     ) -> uuid.UUID | None:
         """Insert a document awaiting its file, with a document.create audit entry. None when the
@@ -128,13 +129,16 @@ class DocumentUploads(Protocol):
 
     async def pending(self, user_id: uuid.UUID, document_id: uuid.UUID) -> PendingUpload | None: ...
 
-    async def accept(self, user_id: uuid.UUID, document_id: uuid.UUID, *, request_id: str | None) -> Acceptance:
-        """Mark a checked upload 'uploaded' with a document.upload audit entry; or, when the user kept
-        a file of the same hash meanwhile, mark it failed and report that one."""
+    async def accept(
+        self, user_id: uuid.UUID, document_id: uuid.UUID, *, storage_key: str, request_id: str | None
+    ) -> Acceptance:
+        """Mark a checked upload 'uploaded', kept under `storage_key`, with a document.upload audit
+        entry; or, when the user kept a file of the same hash meanwhile, mark it failed and report it."""
         ...
 
     async def reject(self, user_id: uuid.UUID, document_id: uuid.UUID, reason: str) -> None:
-        """Mark a document still awaiting its file as failed, with the reason shown to its owner."""
+        """Mark a document still awaiting its file as failed, with the reason shown to its owner. A policy
+        whose every document failed fails too, which frees its slot."""
         ...
 
     async def reopen(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:

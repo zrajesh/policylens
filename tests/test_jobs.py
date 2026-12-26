@@ -227,3 +227,13 @@ async def test_the_in_process_runner_keeps_only_ids_too() -> None:
     history = sim.history()
     assert [state.status for _, _, state in history] == ["Completed", "Completed"]
     assert_opaque([(name, data, state.output) for name, data, state in history])
+
+
+async def test_a_stored_file_that_does_not_match_its_checked_hash_is_never_indexed() -> None:
+    jobs, documents, _, store = runner()
+    target = documents.add(USER_A)
+    documents.targets[(USER_A, target.document_id)] = target.model_copy(update={"sha256": "0" * 64})
+    with pytest.raises(IngestionFailed):
+        await jobs.index(event(target))
+    assert documents.statuses[-1][1] == "failed"
+    assert store.points == {}

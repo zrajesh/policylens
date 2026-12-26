@@ -190,6 +190,7 @@ class FakeDocumentUploads:
         sha256: str,
         size_bytes: int,
         expires_at: datetime,
+        limit: int,
         request_id: str | None,
     ) -> uuid.UUID | None:
         if user_id not in self.known_users:
@@ -221,14 +222,16 @@ class FakeDocumentUploads:
             document_id=document_id, **{k: v for k, v in row.items() if k in PendingUpload.model_fields}
         )
 
-    async def accept(self, user_id: uuid.UUID, document_id: uuid.UUID, *, request_id: str | None) -> Acceptance:
+    async def accept(
+        self, user_id: uuid.UUID, document_id: uuid.UUID, *, storage_key: str, request_id: str | None
+    ) -> Acceptance:
         row = self.rows.get(document_id)
         if row is None or row["user_id"] != user_id or row["status"] != "awaiting_upload":
             return Acceptance(accepted=False)
         if (found := self.kept(user_id, row["sha256"], excluding=document_id)) is not None:
             row["status"], row["error"] = "failed", DUPLICATE_MESSAGE
             return Acceptance(accepted=False, duplicate_of=found)
-        row["status"] = "uploaded"
+        row["status"], row["storage_key"] = "uploaded", storage_key
         self.audit.append(("document.upload", document_id, request_id))
         return Acceptance(accepted=True)
 
