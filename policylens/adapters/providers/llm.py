@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -11,6 +12,8 @@ from policylens.adapters.providers._http import client, json_body, malformed
 from policylens.adapters.resilience import Retry, RetryPolicy, check_status
 from policylens.domain.errors import UpstreamUnavailable
 from policylens.domain.ports import ChatMessage
+
+log = logging.getLogger("policylens.providers")
 
 
 class OpenAICompatibleLLM:
@@ -52,6 +55,7 @@ class OpenAICompatibleLLM:
             async with asyncio.timeout(self._complete_s):
                 pieces = [piece async for piece in self.stream(messages, max_tokens, temperature)]
         except TimeoutError as exc:
+            log.warning("provider call gave up", extra={"operation": "llm.complete", "reason": "ran out of time"})
             raise UpstreamUnavailable("llm.complete ran out of time") from exc
         return "".join(pieces).strip()
 
@@ -66,6 +70,8 @@ class OpenAICompatibleLLM:
             "stream": True,
         }
         headers = {"Authorization": f"Bearer {self._api_key}"}
+        # One budget until the answer starts: response headers and the first chunk together.
+        first_by = self._retry.deadline()
         async with client(self._transport, self.policy.timeout_s) as http:
 
             async def open_stream() -> tuple[httpx.Response, list[str] | None]:
@@ -82,24 +88,27 @@ class OpenAICompatibleLLM:
                     await response.aclose()
                     raise
 
-            response, whole = await self._retry.call("llm.stream", open_stream)
+            response, whole = await self._retry.call("llm.stream", open_stream, deadline_at=first_by)
             try:
                 if whole is not None:
                     for piece in whole:
                         if piece:
                             yield piece
                     return
-                async for piece in self._pieces(response):
+                async for piece in self._pieces(response, first_by):
                     yield piece
             finally:
                 await response.aclose()
 
-    async def _pieces(self, response: httpx.Response) -> AsyncIterator[str]:
+    async def _pieces(self, response: httpx.Response, first_by: float | None) -> AsyncIterator[str]:
         loop = asyncio.get_running_loop()
         stop_at = loop.time() + self._generation_s
         lines = response.aiter_lines()
+        started = False
         while True:
             gap = min(self.policy.timeout_s, stop_at - loop.time())
+            if not started and first_by is not None:
+                gap = min(gap, first_by - loop.time())
             try:
                 if gap <= 0:
                     raise TimeoutError
@@ -114,14 +123,21 @@ class OpenAICompatibleLLM:
             payload = line.removeprefix("data:").strip()
             if payload == "[DONE]":
                 return
-            try:
-                piece = json.loads(payload)["choices"][0]["delta"].get("content")
-            except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError) as exc:
-                raise UpstreamUnavailable("llm.stream sent an unexpected chunk") from exc
-            if piece is not None and not isinstance(piece, str):
-                raise UpstreamUnavailable("llm.stream sent an unexpected chunk")
+            piece = _delta_content(payload)
             if piece:
+                started = True
                 yield piece
+
+
+def _delta_content(payload: str) -> str | None:
+    """The text of one streamed chunk, or None when the chunk carries none."""
+    try:
+        piece = json.loads(payload)["choices"][0]["delta"].get("content")
+    except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise UpstreamUnavailable("llm.stream sent an unexpected chunk") from exc
+    if piece is not None and not isinstance(piece, str):
+        raise UpstreamUnavailable("llm.stream sent an unexpected chunk")
+    return piece
 
 
 def _message_content(data: Any) -> str:

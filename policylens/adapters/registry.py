@@ -82,6 +82,9 @@ class Providers:
     email: EmailSender
     malware: MalwareScanner
     oauth: OAuthProvider
+    # The same embeddings provider under the background policy, for indexing whole documents in
+    # ingestion steps: a 100-chunk batch must not be cut off at the 2 s request-path budget.
+    bulk_embeddings: Embedder
 
     def describe(self) -> dict[str, str]:
         """Which provider each capability uses. Names only, never keys."""
@@ -164,7 +167,19 @@ def build_providers(
         "oauth": lambda: SimulatedOAuth(retry("oauth")),
     }
     built = {cap: (simulators if name == "simulator" else real)[cap]() for cap, name in chosen.items()}
-    return Providers(**built)
+    if chosen["embeddings"] == "simulator":
+        bulk = built["embeddings"]
+    else:
+        bulk = OpenAIEmbedder(
+            _key(s.openai_api_key),
+            s.embed_model,
+            s.openai_base_url,
+            s.embed_dim,
+            retry_override or Retry(BACKGROUND),
+            transport,
+            request_path=False,
+        )
+    return Providers(**built, bulk_embeddings=bulk)
 
 
 def _key(value: str | None) -> str:

@@ -24,7 +24,9 @@ class OpenAIEmbedder:
         dim: int,
         retry: Retry,
         transport: httpx.AsyncBaseTransport | None = None,
+        request_path: bool = True,
     ) -> None:
+        self.request_path = request_path
         self._api_key = api_key
         self._model = model
         self._dim = dim

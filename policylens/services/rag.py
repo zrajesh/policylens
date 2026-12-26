@@ -27,9 +27,19 @@ def build_messages(question: str, contexts: list[str]) -> list[dict[str, str]]:
 
 
 class RagService:
-    def __init__(self, chunker: Chunker, embedder: Embedder, store: VectorStore, llm: LLM) -> None:
+    def __init__(
+        self,
+        chunker: Chunker,
+        embedder: Embedder,
+        store: VectorStore,
+        llm: LLM,
+        index_embedder: Embedder | None = None,
+    ) -> None:
+        """`embedder` serves questions (request-path budget); `index_embedder`, when given, embeds whole
+        documents during ingestion under the background budget."""
         self._chunker = chunker
         self._embedder = embedder
+        self._index_embedder = index_embedder or embedder
         self._store = store
         self._llm = llm
 
@@ -39,7 +49,7 @@ class RagService:
     async def index(self, doc: ChunkedDocument) -> IndexResult:
         if not doc.chunks:
             return IndexResult(ingested=0)
-        vectors = await self._embedder.embed(doc.chunks)
+        vectors = await self._index_embedder.embed(doc.chunks)
         ids = [chunk_id(doc.source_id, i) for i in range(len(doc.chunks))]
         payloads = [{"source": doc.source_id, "text": text} for text in doc.chunks]
         await self._store.upsert(ids, vectors, payloads)

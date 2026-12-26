@@ -21,6 +21,16 @@ def _secret(name: str) -> str | None:
     return (os.getenv(name) or "").strip() or None
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a number of seconds, not {raw!r}") from exc
+
+
 def _env_int(name: str, default: int) -> int:
     return int(os.getenv(name, str(default)))
 
@@ -57,7 +67,7 @@ class Settings:
     embed_dim: int = field(default_factory=lambda: _env_int("EMBED_DIM", 1536))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "gpt-4o-mini"))
     # Longest a collected (not streamed) answer may take before the fallback reply is sent.
-    llm_complete_timeout_s: float = field(default_factory=lambda: float(_env("LLM_COMPLETE_TIMEOUT_S", "20")))
+    llm_complete_timeout_s: float = field(default_factory=lambda: _env_float("LLM_COMPLETE_TIMEOUT_S", 20.0))
     openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
     rerank_model: str = field(default_factory=lambda: _env("RERANK_MODEL", "rerank-v3.5"))
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET", "policylens"))
@@ -97,6 +107,8 @@ class Settings:
             raise ConfigError(
                 "APP_ENV is not set. Deployments set production or staging; use APP_ENV=development locally."
             )
+        if not 1 <= self.llm_complete_timeout_s <= 300:
+            raise ConfigError("LLM_COMPLETE_TIMEOUT_S must be between 1 and 300 seconds")
         if self.environment not in ENVIRONMENTS:
             raise ConfigError(f"APP_ENV must be one of {', '.join(sorted(ENVIRONMENTS))}, not {self.environment!r}")
         if not self.inngest_dev:

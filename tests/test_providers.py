@@ -708,3 +708,74 @@ def test_a_blank_key_counts_as_missing(clean_env: pytest.MonkeyPatch, blank: str
     clean_env.setenv("APP_ENV", "production")
     with pytest.raises(ConfigError):
         build_providers(Settings())
+
+
+# Findings of the second 0.3 evaluation ------------------------------------------------------------
+
+
+async def test_the_first_token_must_arrive_within_the_request_path_budget() -> None:
+    """Headers at 1.0 s and the first chunk 1.4 s later is too late: 2 s covers both together."""
+    import asyncio
+    import time
+
+    from policylens.adapters.registry import REQUEST_PATH
+
+    class LateFirstChunk(httpx.AsyncByteStream):
+        async def __aiter__(self):  # type: ignore[no-untyped-def]
+            await asyncio.sleep(1.4)
+            yield sse("late")
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(1.0)
+        return httpx.Response(200, stream=LateFirstChunk(), headers=SSE)
+
+    llm = OpenAICompatibleLLM("k", "m", "http://llm.test/v1", Retry(REQUEST_PATH), mock(handler))
+    started = time.monotonic()
+    with pytest.raises(UpstreamUnavailable):
+        async for _ in llm.stream([{"role": "user", "content": "x"}]):
+            pass
+    assert time.monotonic() - started <= REQUEST_PATH_MAX_TIMEOUT_S + 0.1
+
+
+async def test_ingestion_embeds_under_the_background_budget(clean_env: pytest.MonkeyPatch) -> None:
+    """A large batch that takes longer than 2 s fails for a question, but indexes a document."""
+    import asyncio
+
+    from policylens.adapters.registry import BACKGROUND, REQUEST_PATH
+    from policylens.domain.models import ChunkedDocument
+    from policylens.services.rag import RagService
+    from tests.fakes import FakeChunker, FakeLLM, FakeStore
+
+    dim = 4
+
+    async def slow_embeddings(request: httpx.Request) -> httpx.Response:
+        inputs = json.loads(request.content)["input"]
+        await asyncio.sleep(1.6)
+        return httpx.Response(200, json={"data": [{"index": i, "embedding": [0.5] * dim} for i in range(len(inputs))]})
+
+    clean_env.setenv("OPENAI_API_KEY", "sk-test")
+    clean_env.setenv("EMBED_DIM", str(dim))
+    providers = build_providers(Settings(), transport=mock(slow_embeddings))
+    assert providers.embeddings.policy == REQUEST_PATH
+    assert providers.bulk_embeddings.policy == BACKGROUND
+    assert providers.bulk_embeddings.request_path is False
+
+    chunks = [f"clause {i}" for i in range(100)]
+    store = FakeStore([])
+    rag = RagService(FakeChunker([]), providers.embeddings, store, FakeLLM(), index_embedder=providers.bulk_embeddings)
+    result = await rag.index(ChunkedDocument(chunks=chunks, source_id="policy.pdf"))
+    assert result.ingested == 100
+    with pytest.raises(UpstreamUnavailable):
+        await providers.embeddings.embed(chunks)
+
+
+def test_simulated_embeddings_serve_ingestion_too(clean_env: pytest.MonkeyPatch) -> None:
+    providers = build_providers(Settings())
+    assert providers.bulk_embeddings is providers.embeddings
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "999999", "abc"])
+def test_a_bad_collected_answer_cap_fails_at_startup(clean_env: pytest.MonkeyPatch, value: str) -> None:
+    clean_env.setenv("LLM_COMPLETE_TIMEOUT_S", value)
+    with pytest.raises(ConfigError, match="LLM_COMPLETE_TIMEOUT_S"):
+        Settings().validate()

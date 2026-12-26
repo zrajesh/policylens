@@ -26,7 +26,13 @@ from policylens.workflows import build_functions, build_inngest_client
 
 
 def build_rag_service(providers: Providers, store: VectorStore) -> RagService:
-    return RagService(ParsedChunker(providers.parser), providers.embeddings, store, providers.llm)
+    return RagService(
+        ParsedChunker(providers.parser),
+        providers.embeddings,
+        store,
+        providers.llm,
+        index_embedder=providers.bulk_embeddings,
+    )
 
 
 def create_app(settings: Settings) -> FastAPI:

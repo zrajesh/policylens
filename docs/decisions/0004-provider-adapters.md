@@ -31,6 +31,9 @@ Status: accepted (feature 0.3)
   job (upload, polling, result). An operation made of several calls shares one budget: Google
   sign-in's token and userinfo requests together stay within 2 s (`Retry.deadline()` and
   `deadline_at`).
+- **Questions and ingestion embed under different budgets.** `Providers.embeddings` (2 s) embeds
+  questions; `Providers.bulk_embeddings`, the same provider under the background policy, embeds whole
+  documents in the ingestion step, so a large batch is not cut off at the request-path budget.
 - **No retries on top of retries.** Inngest steps turn a provider failure into `NonRetriableError`,
   because the adapter already retried; otherwise Inngest's own retries multiply the calls.
 - **Fallback.** `RagService.ask` replies with a fixed "can't answer right now" message, marked
@@ -38,10 +41,11 @@ Status: accepted (feature 0.3)
   The acceptance criterion says "3 retries" and the PRD says "3 attempts"; we follow the acceptance
   criterion (1 call + 3 retries).
 - **Streaming.** Every LLM call streams (`complete()` collects the stream), so the 2 s budget bounds
-  the time until the answer starts, not the whole generation. After that each gap between chunks is
+  the time until the answer starts (the response headers and the first chunk together), not the
+  whole generation. After that each gap between chunks is
   bounded by the attempt timeout and the whole streamed answer by 60 s. `complete()` collects the
   stream, so no one sees anything until it ends: its whole call is capped at `LLM_COMPLETE_TIMEOUT_S`
-  (default 20 s), and running out gives the fallback reply. `complete()` runs only in the ask
+  (default 20 s, between 1 and 300 or startup fails). Running out is logged and gives the fallback reply. `complete()` runs only in the ask
   workflow (a background Inngest step); the HTTP request that starts it returns 202 at once. An answer
   cannot be generated in 2 s, so the 2 s request-path rule applies to time to first token. A server that ignores `stream` and
   sends one JSON body is read within the attempt.
@@ -54,3 +58,7 @@ Status: accepted (feature 0.3)
   (`tests/conftest.py`), so it always runs on simulators.
 - **Known gap:** moto does not verify S3 signatures, so a tampered presigned URL is only refused by
   MinIO or R2; the integration test covers round trips and presigned PUT/GET only.
+- **Follow-ups (not in 0.3):** a circuit breaker so a provider that is down doesn't cost every request
+  the full 2 s; an idempotency key or duplicate check for LlamaParse uploads before they are retried;
+  giving up early when `Retry-After` is longer than the time left, instead of capping it at the
+  backoff ceiling. Each belongs with the feature that first depends on it (1.10, 2.3, 4.3).
