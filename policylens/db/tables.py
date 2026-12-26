@@ -44,7 +44,7 @@ NAMING_CONVENTION = {
 }
 
 DOCUMENT_KINDS = ("wording", "schedule", "endorsement", "bill", "claim_form")
-DOCUMENT_STATUSES = ("uploaded", "scanning", "parsing", "indexing", "ready", "failed")
+DOCUMENT_STATUSES = ("awaiting_upload", "uploaded", "scanning", "parsing", "indexing", "ready", "failed")
 TOKEN_PURPOSES = ("verify_email", "reset_password")
 MESSAGE_ROLES = ("user", "assistant")
 LOCALES = ("en", "hi")
@@ -236,6 +236,7 @@ class Document(Base):
         CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
         CheckConstraint("pages is null or pages > 0", name="pages"),
         CheckConstraint("version > 0", name="version"),
+        CheckConstraint("size_bytes is null or size_bytes > 0", name="size_bytes"),
         CheckConstraint("filename is null or length(filename) between 1 and 255", name="filename_length"),
         # A document belongs to a policy of the same user.
         ForeignKeyConstraint(
@@ -259,6 +260,9 @@ class Document(Base):
     filename: Mapped[str | None] = mapped_column(Text)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     pages: Mapped[int | None] = mapped_column(Integer)
+    # Declared when the upload starts (1.9); the file that arrives must match it.
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    upload_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="uploaded")
     error: Mapped[str | None] = mapped_column(Text)

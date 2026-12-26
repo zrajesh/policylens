@@ -5,10 +5,10 @@ Session routes sit on a router whose route class checks the session first (api/a
 receive it through the `CurrentSession` dependency.
 """
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from policylens.api.auth import (
     SESSION_COOKIE,
@@ -26,20 +26,15 @@ from policylens.api.schemas import (
     RunStatus,
     SessionOut,
     UploadAccepted,
+    UploadStartIn,
+    UploadTicketOut,
 )
 from policylens.core.logging import request_id_var
 from policylens.domain.models import AnonymousSession, SessionSummary
-from policylens.services.ingest import IngestService
 from policylens.services.policies import CURSOR_MAX, PAGE_DEFAULT, PAGE_MAX, PolicyService, parse_policy_id
 from policylens.services.query import QueryService
 from policylens.services.sessions import SessionService
-
-READ_SIZE = 1024 * 1024
-
-
-async def _stream(file: UploadFile) -> AsyncIterator[bytes]:
-    while chunk := await file.read(READ_SIZE):
-        yield chunk
+from policylens.services.uploads import UploadService, parse_document_id
 
 
 def _out(summary: SessionSummary) -> SessionOut:
@@ -83,10 +78,42 @@ def _add_policy_routes(
         return Response(status_code=204)
 
 
+def _add_upload_routes(
+    router: APIRouter,
+    uploads: UploadService,
+    current: Callable[..., Awaitable[AnonymousSession]],
+    ip: Callable[..., str | None],
+) -> None:
+    CurrentSession = Annotated[AnonymousSession, Depends(current)]
+    ClientIp = Annotated[str | None, Depends(ip)]
+
+    # Direct upload (1.9): the API only ever sees the declaration, never the file.
+    @router.post("/policies/{policy_id}/documents", response_model=UploadTicketOut, status_code=201)
+    async def start_upload(
+        policy_id: str, body: UploadStartIn, session: CurrentSession, client: ClientIp
+    ) -> UploadTicketOut:
+        ticket = await uploads.start(
+            session,
+            client,
+            parse_policy_id(policy_id),
+            filename=body.filename,
+            size_bytes=body.size_bytes,
+            sha256=body.sha256,
+            content_type=body.content_type,
+            request_id=request_id_var.get(),
+        )
+        return UploadTicketOut.model_validate(ticket.model_dump())
+
+    @router.post("/documents/{document_id}/complete", response_model=UploadAccepted, status_code=202)
+    async def complete_upload(document_id: str, session: CurrentSession) -> UploadAccepted:
+        accepted = await uploads.complete(session, parse_document_id(document_id), request_id=request_id_var.get())
+        return UploadAccepted.model_validate(accepted.model_dump())
+
+
 def build_router(
     health: Callable[[], Awaitable[dict[str, object]]],
     sessions: SessionService,
-    ingest: IngestService,
+    uploads: UploadService,
     queries: QueryService,
     policies: PolicyService,
     trust_proxy: bool = False,
@@ -126,11 +153,6 @@ def build_router(
         clear_session_cookie(response)
         return response
 
-    @private.post("/upload", response_model=UploadAccepted, status_code=202)
-    async def upload_pdf(file: UploadFile, session: CurrentSession, client: ClientIp) -> UploadAccepted:
-        accepted = await ingest.submit(session, client, file.filename, _stream(file), request_id=request_id_var.get())
-        return UploadAccepted.model_validate(accepted.model_dump())
-
     @private.post("/query", response_model=QueryAccepted, status_code=202)
     async def query(req: QueryRequest, session: CurrentSession, client: ClientIp) -> QueryAccepted:
         accepted = await queries.ask(session, client, req.question, req.top_k, req.conversation_id)
@@ -141,6 +163,8 @@ def build_router(
         state = await queries.run_state(session, event_id)
         return RunStatus(status=state.status, output=state.output)
 
+    # Upload routes first: the cross-session test calls routes in order, and DELETE /policies/{id} last.
+    _add_upload_routes(private, uploads, guard.current, ip)
     _add_policy_routes(private, policies, guard.current)
 
     router = APIRouter()

@@ -11,7 +11,7 @@ from policylens.adapters.ratelimit import InMemoryRateLimiter
 from policylens.domain.errors import RateLimited, Unauthenticated, UpstreamUnavailable
 from policylens.services.limits import Limits, UsageLimits
 from policylens.services.sessions import RETENTION_DAYS, SESSION_TTL, SessionService, hash_token, new_token
-from tests.fakes import FakeCache, FakeSessionStore, FakeUploads, FakeVectors
+from tests.fakes import FakeCache, FakeSessionStore, FakeStorage, FakeVectors
 
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 
@@ -27,7 +27,7 @@ class Clock:
 def service(
     store: FakeSessionStore | None = None,
     *,
-    uploads: FakeUploads | None = None,
+    uploads: FakeStorage | None = None,
     vectors: FakeVectors | None = None,
     cache: FakeCache | None = None,
     clock: Clock | None = None,
@@ -46,7 +46,7 @@ def service(
     )
     return SessionService(
         store or FakeSessionStore(),
-        uploads or FakeUploads(),
+        uploads or FakeStorage(),
         vectors or FakeVectors(),
         cache or FakeCache(),
         limits,
@@ -147,7 +147,7 @@ async def test_summary_reports_retention_count_and_limit() -> None:
 
 
 async def test_purge_removes_files_vectors_counters_then_rows() -> None:
-    store, uploads, vectors, cache = FakeSessionStore(), FakeUploads(), FakeVectors(), FakeCache()
+    store, uploads, vectors, cache = FakeSessionStore(), FakeStorage(), FakeVectors(), FakeCache()
     sessions = service(store, uploads=uploads, vectors=vectors, cache=cache)
     started = await sessions.start(None, None)
     user_id = started.session.user_id
@@ -176,7 +176,7 @@ async def test_purge_is_idempotent() -> None:
 @pytest.mark.parametrize("broken", ["files", "vectors"])
 async def test_a_failed_purge_keeps_the_rows_so_it_is_retried(broken: str) -> None:
     store = FakeSessionStore()
-    uploads = FakeUploads(fail=broken == "files")
+    uploads = FakeStorage(fail=broken == "files")
     vectors = FakeVectors(fail=broken == "vectors")
     sessions = service(store, uploads=uploads, vectors=vectors)
     started = await sessions.start(None, None)
@@ -227,11 +227,11 @@ async def test_sweep_uses_the_time_it_is_given() -> None:
 
 
 async def test_sweep_goes_on_past_a_failure_and_reports_it() -> None:
-    class FlakyUploads(FakeUploads):
-        def delete_key(self, storage_key: str) -> None:
-            if storage_key.startswith("f"):
-                raise OSError("disk unavailable")
-            super().delete_key(storage_key)
+    class FlakyUploads(FakeStorage):
+        async def delete(self, key: str) -> None:
+            if key.startswith("f"):
+                raise UpstreamUnavailable("storage unavailable")
+            await super().delete(key)
 
     clock = Clock(NOW - timedelta(days=10))
     store = FakeSessionStore()

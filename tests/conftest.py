@@ -28,7 +28,6 @@ for _cap in CAPABILITIES:
 os.environ.setdefault("SIM_DIR", tempfile.mkdtemp(prefix="policylens-sim-"))
 # The suite never writes into the development stores: files go to a temporary folder and vectors to
 # their own collection. Tests that run the whole app point it at the test database themselves.
-os.environ.setdefault("UPLOAD_DIR", tempfile.mkdtemp(prefix="policylens-uploads-"))
 os.environ.setdefault("QDRANT_COLLECTION", "policylens_test")
 
 

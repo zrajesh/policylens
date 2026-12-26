@@ -7,18 +7,20 @@ from pathlib import Path
 from typing import Any
 
 from policylens.domain.errors import (
+    DUPLICATE_MESSAGE,
     DuplicateDocument,
     NotFound,
-    PolicyLimitReached,
     Unauthenticated,
     UpstreamUnavailable,
 )
 from policylens.domain.models import (
+    Acceptance,
     AnonymousSession,
     Answer,
+    ExistingDocument,
     IndexTarget,
     NewQuestion,
-    NewUpload,
+    PendingUpload,
     RunState,
     StoredQuestion,
 )
@@ -74,7 +76,7 @@ class FakeChunker:
     def __init__(self, chunks: list[str]) -> None:
         self.chunks = chunks
 
-    async def chunk(self, path: str) -> list[str]:
+    async def chunk(self, content: bytes, filename: str) -> list[str]:
         return list(self.chunks)
 
 
@@ -152,53 +154,94 @@ class OwnedMemoryStore:
         }
 
 
-class FakePolicies:
-    """The policy store in memory: the cap counts policies that haven't failed; a sha256 can't repeat."""
+class FakeDocumentUploads:
+    """Declared documents in memory, scoped by owner. A kept file's sha256 can't be kept again."""
 
-    def __init__(self, existing: int = 0, known_users: Sequence[uuid.UUID] = (USER_A, USER_B)) -> None:
-        self.rows: list[tuple[uuid.UUID, NewUpload, str, str]] = []
-        self.filenames: dict[uuid.UUID, str] = {}
-        self.names: dict[uuid.UUID, str | None] = {}
-        self.request_ids: dict[uuid.UUID, str | None] = {}
-        self.existing = existing
+    def __init__(
+        self, policies: Sequence[tuple[uuid.UUID, uuid.UUID]] = (), known_users: Sequence[uuid.UUID] = (USER_A, USER_B)
+    ) -> None:
+        # policy id -> owner
+        self.policies = {policy_id: owner for owner, policy_id in policies}
         self.known_users = set(known_users)
-        self.removed: list[uuid.UUID] = []
-        self.checks = 0
+        self.rows: dict[uuid.UUID, dict[str, Any]] = {}
+        self.audit: list[tuple[str, uuid.UUID, str | None]] = []
 
-    def count(self, user_id: uuid.UUID) -> int:
-        return self.existing + sum(1 for owner, *_ in self.rows if owner == user_id)
+    def kept(self, user_id: uuid.UUID, sha256: str, excluding: uuid.UUID | None = None) -> ExistingDocument | None:
+        for document_id, row in self.rows.items():
+            if (
+                row["user_id"] == user_id
+                and row["sha256"] == sha256
+                and row["status"] not in ("failed", "awaiting_upload")
+                and document_id != excluding
+            ):
+                return ExistingDocument(policy_id=row["policy_id"], document_id=document_id)
+        return None
 
-    async def check_can_add(self, user_id: uuid.UUID, *, sha256: str, limit: int) -> None:
-        self.checks += 1
-        if any(owner == user_id and digest == sha256 for owner, _, _, digest in self.rows):
-            raise DuplicateDocument("You've already added this file.")
-        if self.count(user_id) >= limit:
-            raise PolicyLimitReached(f"You can keep up to {limit} policies at a time.")
+    async def existing(self, user_id: uuid.UUID, sha256: str) -> ExistingDocument | None:
+        return self.kept(user_id, sha256)
 
-    async def add_policy_with_document(
+    async def declare(
         self,
         user_id: uuid.UUID,
+        policy_id: uuid.UUID,
         *,
         storage_key: str,
-        sha256: str,
         filename: str,
-        limit: int,
-        name: str | None = None,
-        request_id: str | None = None,
-    ) -> NewUpload:
+        sha256: str,
+        size_bytes: int,
+        expires_at: datetime,
+        request_id: str | None,
+    ) -> uuid.UUID | None:
         if user_id not in self.known_users:
             raise Unauthenticated()
-        await self.check_can_add(user_id, sha256=sha256, limit=limit)
-        created = NewUpload(policy_id=uuid.uuid4(), document_id=uuid.uuid4())
-        self.rows.append((user_id, created, storage_key, sha256))
-        self.filenames[created.document_id] = filename
-        self.names[created.policy_id] = name
-        self.request_ids[created.policy_id] = request_id
-        return created
+        if self.policies.get(policy_id) != user_id:
+            return None
+        if (found := self.kept(user_id, sha256)) is not None:
+            raise DuplicateDocument.of(found.policy_id, found.document_id)
+        document_id = uuid.uuid4()
+        self.rows[document_id] = {
+            "user_id": user_id,
+            "policy_id": policy_id,
+            "storage_key": storage_key,
+            "filename": filename,
+            "sha256": sha256,
+            "size_bytes": size_bytes,
+            "upload_expires_at": expires_at,
+            "status": "awaiting_upload",
+            "error": None,
+        }
+        self.audit.append(("document.create", document_id, request_id))
+        return document_id
 
-    async def remove_upload(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
-        self.removed.append(policy_id)
-        self.rows = [r for r in self.rows if not (r[0] == user_id and r[1].policy_id == policy_id)]
+    async def pending(self, user_id: uuid.UUID, document_id: uuid.UUID) -> PendingUpload | None:
+        row = self.rows.get(document_id)
+        if row is None or row["user_id"] != user_id:
+            return None
+        return PendingUpload(
+            document_id=document_id, **{k: v for k, v in row.items() if k in PendingUpload.model_fields}
+        )
+
+    async def accept(self, user_id: uuid.UUID, document_id: uuid.UUID, *, request_id: str | None) -> Acceptance:
+        row = self.rows.get(document_id)
+        if row is None or row["user_id"] != user_id or row["status"] != "awaiting_upload":
+            return Acceptance(accepted=False)
+        if (found := self.kept(user_id, row["sha256"], excluding=document_id)) is not None:
+            row["status"], row["error"] = "failed", DUPLICATE_MESSAGE
+            return Acceptance(accepted=False, duplicate_of=found)
+        row["status"] = "uploaded"
+        self.audit.append(("document.upload", document_id, request_id))
+        return Acceptance(accepted=True)
+
+    async def reject(self, user_id: uuid.UUID, document_id: uuid.UUID, reason: str) -> None:
+        row = self.rows.get(document_id)
+        if row is not None and row["user_id"] == user_id and row["status"] == "awaiting_upload":
+            row["status"], row["error"] = "failed", reason
+
+    async def reopen(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        row = self.rows.get(document_id)
+        if row is not None and row["user_id"] == user_id and row["status"] == "uploaded":
+            row["status"] = "awaiting_upload"
+            self.audit = [a for a in self.audit if a[:2] != ("document.upload", document_id)]
 
 
 class FakeDocuments:
@@ -345,27 +388,35 @@ class FakeSessionStore:
         self.sessions = {h: s for h, s in self.sessions.items() if s.user_id != user_id}
 
 
-class FakeUploads:
+class FakeStorage(FakeProvider):
+    """Object storage in memory. `fail` makes every delete raise, as an unreachable store would."""
+
+    request_path = False
+
     def __init__(self, fail: bool = False) -> None:
+        self.objects: dict[str, bytes] = {}
         self.deleted: list[str] = []
         self.fail = fail
 
-    async def save(self, chunks: AsyncIterator[bytes], max_bytes: int) -> Path:
-        raise NotImplementedError
+    async def put(self, key: str, content: bytes, content_type: str) -> None:
+        self.objects[key] = content
 
-    def read_head(self, path: Path, size: int) -> bytes:
-        raise NotImplementedError
+    async def get(self, key: str) -> bytes:
+        if key not in self.objects:
+            raise NotFound("Object not found")
+        return self.objects[key]
 
-    def delete(self, path: Path) -> None:
-        raise NotImplementedError
-
-    def path_for(self, storage_key: str) -> Path:
-        return Path("/uploads") / storage_key
-
-    def delete_key(self, storage_key: str) -> None:
+    async def delete(self, key: str) -> None:
         if self.fail:
-            raise OSError("disk unavailable")
-        self.deleted.append(storage_key)
+            raise UpstreamUnavailable("storage unavailable")
+        self.objects.pop(key, None)
+        self.deleted.append(key)
+
+    def presign_put(self, key: str, content_type: str, expires_s: int) -> str:
+        return f"https://storage.test/{key}?method=PUT&expires_s={expires_s}"
+
+    def presign_get(self, key: str, expires_s: int) -> str:
+        return f"https://storage.test/{key}?method=GET&expires_s={expires_s}"
 
 
 class FakeVectors(FakeStore):

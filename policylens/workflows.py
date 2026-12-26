@@ -14,10 +14,10 @@ import inngest
 from policylens.core.settings import Settings
 from policylens.domain.errors import ServiceError
 from policylens.domain.models import AnswerRef, IndexResult
-from policylens.services.ingest import INGEST_EVENT
 from policylens.services.jobs import JobRunner
 from policylens.services.query import QUERY_EVENT
 from policylens.services.sessions import SessionService, SweepResult
+from policylens.services.uploads import DOCUMENT_UPLOADED
 
 
 def build_inngest_client(settings: Settings) -> inngest.Inngest:
@@ -47,7 +47,7 @@ def build_functions(
 ) -> list[inngest.Function[Any]]:
     @client.create_function(
         fn_id="RAG: Ingest PDF",
-        trigger=inngest.TriggerEvent(event=INGEST_EVENT),
+        trigger=inngest.TriggerEvent(event=DOCUMENT_UPLOADED),
         throttle=inngest.Throttle(limit=2, period=datetime.timedelta(minutes=1)),
         # Per document, not per file name: two people's files with the same name are different documents.
         rate_limit=inngest.RateLimit(limit=1, period=datetime.timedelta(hours=4), key="event.data.document_id"),

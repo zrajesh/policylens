@@ -25,14 +25,21 @@ from tests.fakes import (
     FakeDocuments,
     FakeEmbedder,
     FakeLLM,
+    FakeStorage,
     FakeStore,
-    FakeUploads,
     OwnedMemoryStore,
 )
 
 CLAUSE = "Cataract surgery is covered up to 40000 rupees per eye."
 QUESTION = "Is cataract surgery covered?"
 SECRETS = (CLAUSE, "40000", QUESTION, "cataract", "p.pdf", "policy text", "According to")
+
+
+class EveryFileStorage(FakeStorage):
+    """Storage that holds a synthetic PDF under every key, so each document's file is found."""
+
+    async def get(self, key: str) -> bytes:
+        return b"%PDF-1.7 synthetic"
 
 
 def runner(
@@ -42,7 +49,7 @@ def runner(
     documents = documents or FakeDocuments()
     conversations = FakeConversations()
     rag = RagService(chunker or FakeChunker([CLAUSE] if chunks is None else chunks), FakeEmbedder(), store, FakeLLM())
-    return JobRunner(rag, documents, conversations, FakeUploads()), documents, conversations, store
+    return JobRunner(rag, documents, conversations, EveryFileStorage()), documents, conversations, store
 
 
 def event(target: Any) -> dict[str, str]:
@@ -73,7 +80,7 @@ async def test_indexing_reads_the_row_marks_progress_and_returns_a_count() -> No
 
 async def test_a_document_that_cant_be_read_is_marked_failed_with_a_plain_message() -> None:
     class Broken(FakeChunker):
-        async def chunk(self, path: str) -> list[str]:
+        async def chunk(self, content: bytes, filename: str) -> list[str]:
             raise InvalidInput("The file could not be read as a PDF")
 
     for chunker in (FakeChunker([]), Broken([])):

@@ -96,13 +96,41 @@ class Visitor:
         return response
 
     async def upload(
-        self, body: str = "Cataract surgery is covered up to 40000 rupees per eye.", name: str = "policy.pdf"
+        self,
+        body: str = "Cataract surgery is covered up to 40000 rupees per eye.",
+        name: str = "policy.pdf",
+        content: bytes | None = None,
     ) -> httpx.Response:
+        """Add a policy named after the file, upload the file straight to storage and complete it (1.9).
+        Returns the first response that fails, or complete's 202 ({event_id, policy_id, document_id}).
+        Like the app, a refused upload removes the policy it was added to, so it uses no slot."""
         # Each upload is a different file: the same file twice is refused as a duplicate.
-        unique = f"{body} Copy {uuid.uuid4().hex[:12]}."
-        return await self.request(
-            "POST", f"{API}/upload", files={"file": (name, synthetic_pdf(unique), "application/pdf")}
-        )
+        pdf = content if content is not None else synthetic_pdf(f"{body} Copy {uuid.uuid4().hex[:12]}.")
+        made = await self.request("POST", f"{API}/policies", json={"name": name.removesuffix(".pdf") or "Policy"})
+        if made.status_code != 201:
+            return made
+        declared = {
+            "filename": name,
+            "size_bytes": len(pdf),
+            "sha256": hashlib.sha256(pdf).hexdigest(),
+            "content_type": "application/pdf",
+        }
+        policy = f"{API}/policies/{made.json()['id']}"
+        started = await self.request("POST", f"{policy}/documents", json=declared)
+        if started.status_code == 201:
+            link = started.json()["upload"]
+            stored = await self.http.request(link["method"], link["url"], content=pdf, headers=link["headers"])
+            if stored.status_code != 200:
+                return stored
+            done = await self.request("POST", f"{API}/documents/{started.json()['document_id']}/complete")
+            if done.status_code == 202:
+                return done
+        else:
+            done = started
+        await self.request("DELETE", policy)
+        self.responses.remove(done)
+        self.responses.append(done)  # the refusal stays the latest response
+        return done
 
     async def ask(self, question: str = "Is cataract surgery covered?") -> httpx.Response:
         return await self.request("POST", f"{API}/query", json={"question": question, "top_k": 5})
@@ -126,7 +154,7 @@ class Site:
     app: FastAPI
     http: httpx.AsyncClient
     db: AsyncEngine
-    upload_dir: Path
+    sim_dir: Path
     qdrant_url: str
     collection: str
     redis_url: str
@@ -185,7 +213,13 @@ class Site:
             return [r[0] for r in rows]
 
     def files(self) -> list[str]:
-        return sorted(p.name for p in self.upload_dir.iterdir()) if self.upload_dir.exists() else []
+        """The objects in the storage simulator."""
+        root = self.sim_dir / "storage"
+        if not root.exists():
+            return []
+        # Storage keys, without the bucket folder in front.
+        found = (p.relative_to(root).as_posix().split("/", 1)[1] for p in root.rglob("*") if p.is_file())
+        return sorted(key for key in found if not key.rsplit("/", 1)[-1].startswith("."))
 
     async def vector_count(self, user_id: uuid.UUID) -> int:
         from qdrant_client import AsyncQdrantClient
@@ -219,10 +253,10 @@ def open_site(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, migrated_db_url: 
 
     @asynccontextmanager
     async def _open(**env: str) -> AsyncIterator[Site]:
-        upload_dir = tmp_path / "uploads"
+        sim_dir = tmp_path / "sim"
         values = {
             "DATABASE_URL": migrated_db_url,
-            "UPLOAD_DIR": str(upload_dir),
+            "SIM_DIR": str(sim_dir),
             "JOBS_PROVIDER": "simulator",
             # Nothing may reach a shared Inngest dev server from the test suite.
             "INNGEST_BASE_URL": "http://127.0.0.1:9",
@@ -249,7 +283,7 @@ def open_site(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, migrated_db_url: 
                     app=app,
                     http=http,
                     db=db,
-                    upload_dir=upload_dir,
+                    sim_dir=sim_dir,
                     qdrant_url=settings.qdrant_url,
                     collection=settings.qdrant_collection,
                     redis_url=settings.redis_url,

@@ -59,7 +59,6 @@ class Settings:
     # sign-in and malware scan). Local scripts and the test suite set it explicitly.
     environment: str = field(default_factory=lambda: _env("APP_ENV", "").strip().lower())
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
-    upload_dir: Path = field(default_factory=lambda: Path(_env("UPLOAD_DIR", "uploads")).resolve())
     max_upload_bytes: int = field(default_factory=lambda: _env_int("MAX_UPLOAD_BYTES", 25 * 1024 * 1024))
     # Local default: trust auth on localhost, so the URL carries no password (see scripts/services.sh).
     database_url: str = field(
@@ -99,9 +98,7 @@ class Settings:
     email_from: str = field(default_factory=lambda: _env("EMAIL_FROM", "PolicyLens <no-reply@policylens.local>"))
     # Where simulators keep their state (stored objects, sent emails) so tests and the app can read it.
     sim_dir: Path = field(default_factory=lambda: Path(_env("SIM_DIR", ".local/sim")).resolve())
-    sim_storage_url: str = field(
-        default_factory=lambda: _env("SIM_STORAGE_URL", "http://localhost:8000/api/v1/_sim/storage")
-    )
+    sim_storage_url: str = field(default_factory=lambda: _env("SIM_STORAGE_URL", "/_sim/storage"))
     # Which implementation each capability uses: "auto" (the real provider when its key is set,
     # otherwise the simulator), "simulator", or a provider name. See adapters/registry.py.
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "auto"))

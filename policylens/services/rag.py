@@ -44,8 +44,8 @@ class RagService:
         self._store = store
         self._llm = llm
 
-    async def load(self, pdf_path: str, ref: DocumentRef) -> ChunkedDocument:
-        return ChunkedDocument(chunks=await self._chunker.chunk(pdf_path), ref=ref)
+    async def load(self, content: bytes, ref: DocumentRef) -> ChunkedDocument:
+        return ChunkedDocument(chunks=await self._chunker.chunk(content, ref.source), ref=ref)
 
     async def index(self, doc: ChunkedDocument) -> IndexResult:
         if not doc.chunks:

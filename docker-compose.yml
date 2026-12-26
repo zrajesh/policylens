@@ -66,7 +66,6 @@ services:
       INNGEST_DEV: "1"
       INNGEST_BASE_URL: http://inngest:8288
       INNGEST_API_BASE: http://inngest:8288/v1
-      UPLOAD_DIR: /app/uploads
     ports:
       - "8000:8000"
     volumes:

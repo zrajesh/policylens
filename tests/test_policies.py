@@ -68,8 +68,8 @@ class FakeUploads:
     def __init__(self, log: list[str]) -> None:
         self.log = log
 
-    def delete_key(self, storage_key: str) -> None:
-        self.log.append(f"file:{storage_key}")
+    async def delete(self, key: str) -> None:
+        self.log.append(f"file:{key}")
 
 
 class FakeVectors:

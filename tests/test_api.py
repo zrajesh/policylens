@@ -1,5 +1,7 @@
 """HTTP layer: error envelope codes and service error mapping, called with a live session."""
 
+import uuid
+
 import pytest
 
 from tests.visitors import API, OpenSite
@@ -47,11 +49,11 @@ async def test_non_pdf_upload_is_rejected(open_site: OpenSite) -> None:
     async with open_site() as site:
         visitor = site.visitor()
         await visitor.start()
-        r = await visitor.request("POST", f"{API}/upload", files={"file": ("a.txt", b"hello", "text/plain")})
-        assert r.status_code == 400
+        r = await visitor.upload(name="a.txt", content=b"hello")
+        assert r.status_code == 422
         assert r.json()["error"] == {
-            "code": "bad_request",
-            "message": "Only PDF files are supported",
+            "code": "not_a_pdf",
+            "message": "Only PDF files can be added. Choose the policy document as a PDF.",
             "request_id": r.headers["X-Request-ID"],
         }
 
@@ -60,7 +62,10 @@ async def test_an_unauthenticated_upload_is_refused_before_the_body_is_read(open
     async with open_site() as site:
         visitor = site.visitor()
         r = await visitor.request(
-            "POST", f"{API}/upload", content=b"not even multipart", headers={"Content-Type": "multipart/form-data"}
+            "POST",
+            f"{API}/policies/{uuid.uuid4()}/documents",
+            content=b"{not json",
+            headers={"Content-Type": "application/json"},
         )
         assert r.status_code == 401
         # Malformed JSON from a caller without a session is a 401 too, never a validation error.

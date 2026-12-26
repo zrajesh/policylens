@@ -11,8 +11,10 @@ from fastapi import FastAPI
 from policylens.adapters.documents import ParsedChunker
 from policylens.adapters.jobs import InngestJobQueue, SimulatedJobQueue
 from policylens.adapters.probes import DatabaseProbe, HttpProbe
+from policylens.adapters.providers.storage import SimulatedStorage
 from policylens.adapters.ratelimit import RedisRateLimiter
 from policylens.adapters.registry import Providers, build_providers
+from policylens.api import sim_storage
 from policylens.api.v1 import build_router
 from policylens.core.errors import install_error_handlers
 from policylens.core.logging import configure_logging
@@ -23,20 +25,19 @@ from policylens.domain.ports import JobQueue, Probe, VectorStore
 from policylens.repositories.resources import (
     SqlConversationRepository,
     SqlDocumentRepository,
+    SqlDocumentUploads,
     SqlPolicyLibrary,
-    SqlPolicyRepository,
 )
 from policylens.repositories.sessions import SqlSessionStore
-from policylens.repositories.uploads import LocalUploadStore
 from policylens.repositories.vectors import QdrantVectorStore
 from policylens.services.health import check_health
-from policylens.services.ingest import INGEST_EVENT, IngestService
 from policylens.services.jobs import JobRunner
 from policylens.services.limits import Limits, UsageLimits
 from policylens.services.policies import PolicyService
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService
 from policylens.services.sessions import SessionService
+from policylens.services.uploads import DOCUMENT_UPLOADED, UploadService
 from policylens.workflows import build_functions, build_inngest_client
 
 
@@ -58,12 +59,12 @@ def create_app(settings: Settings) -> FastAPI:
 
     engine = create_engine(settings)
     db = session_factory(engine)
-    uploads = LocalUploadStore(settings.upload_dir)
+    storage = providers.storage
     vectors = QdrantVectorStore(settings.qdrant_url, settings.qdrant_collection, settings.embed_dim)
     limiter = RedisRateLimiter(settings.redis_url, settings.redis_timeout_s)
     limits = UsageLimits(limiter, Limits(**vars(settings.rate_limits)))
     sessions = SessionService(
-        SqlSessionStore(db), uploads, vectors, limiter, limits, policy_limit=settings.session_policy_limit
+        SqlSessionStore(db), storage, vectors, limiter, limits, policy_limit=settings.session_policy_limit
     )
     conversations = SqlConversationRepository(db)
     runner: JobRunner | None = None
@@ -72,7 +73,7 @@ def create_app(settings: Settings) -> FastAPI:
         # Built on first use: the chunker loads its tokenizer lazily, and startup stays fast.
         nonlocal runner
         if runner is None:
-            runner = JobRunner(build_rag_service(providers, vectors), SqlDocumentRepository(db), conversations, uploads)
+            runner = JobRunner(build_rag_service(providers, vectors), SqlDocumentRepository(db), conversations, storage)
         return runner
 
     client = build_inngest_client(settings)
@@ -80,17 +81,15 @@ def create_app(settings: Settings) -> FastAPI:
     if settings.jobs_provider == "simulator":
         queue = SimulatedJobQueue(
             {
-                INGEST_EVENT: lambda data: jobs().index(data),
+                DOCUMENT_UPLOADED: lambda data: jobs().index(data),
                 QUERY_EVENT: lambda data: jobs().answer(data),
             }
         )
     else:
         queue = InngestJobQueue(client, settings.inngest_api_base)
-    ingest = IngestService(
-        uploads, SqlPolicyRepository(db), queue, limits, settings.max_upload_bytes, settings.session_policy_limit
-    )
+    uploads = UploadService(SqlDocumentUploads(db), storage, queue, limits, settings.max_upload_bytes)
     queries = QueryService(queue, limits, conversations)
-    policies = PolicyService(SqlPolicyLibrary(db), uploads, vectors, settings.session_policy_limit)
+    policies = PolicyService(SqlPolicyLibrary(db), storage, vectors, settings.session_policy_limit)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -113,8 +112,14 @@ def create_app(settings: Settings) -> FastAPI:
     }
     health = partial(check_health, settings.service_name, probes)
     app.include_router(
-        build_router(health, sessions, ingest, queries, policies, settings.trust_proxy), prefix="/api/v1"
+        build_router(health, sessions, uploads, queries, policies, settings.trust_proxy), prefix="/api/v1"
     )
+    if isinstance(storage, SimulatedStorage):
+        # Stands in for R2 locally; the API itself never receives a file (1.9).
+        app.include_router(
+            sim_storage.build_sim_storage_router(storage, sim_storage.object_cap(settings.max_upload_bytes)),
+            prefix=sim_storage.PREFIX,
+        )
     inngest.fast_api.serve(app, client, build_functions(client, jobs, lambda: sessions))
     return app
 

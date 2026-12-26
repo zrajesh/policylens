@@ -5,8 +5,8 @@ import asyncio
 import pytest
 
 from policylens.core.settings import ConfigError, Settings
-from policylens.repositories.uploads import human_size
 from policylens.services.health import check_health
+from policylens.services.uploads import human_size
 
 
 def test_inngest_defaults_to_production_mode(monkeypatch: pytest.MonkeyPatch) -> None:

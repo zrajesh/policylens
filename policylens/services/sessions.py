@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from policylens.domain.errors import Unauthenticated
 from policylens.domain.models import AnonymousSession, SessionSummary
-from policylens.domain.ports import SessionCache, SessionStore, UploadStore, VectorStore
+from policylens.domain.ports import ObjectStorage, SessionCache, SessionStore, VectorStore
 from policylens.services.limits import UsageLimits
 
 log = logging.getLogger("policylens.sessions")
@@ -57,7 +57,7 @@ class SessionService:
     def __init__(
         self,
         store: SessionStore,
-        uploads: UploadStore,
+        storage: ObjectStorage,
         vectors: VectorStore,
         cache: SessionCache,
         limits: UsageLimits,
@@ -65,7 +65,7 @@ class SessionService:
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._store = store
-        self._uploads = uploads
+        self._storage = storage
         self._vectors = vectors
         self._cache = cache
         self._limits = limits
@@ -114,7 +114,7 @@ class SessionService:
 
         Idempotent. The rows go last, so if a step fails the user is still found and purged on retry."""
         for key in await self._store.storage_keys(user_id):
-            self._uploads.delete_key(key)
+            await self._storage.delete(key)
         await self._vectors.delete_for_user(user_id)
         await self._cache.forget(await self._store.session_ids(user_id))
         await self._store.delete_user(user_id)

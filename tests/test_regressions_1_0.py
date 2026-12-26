@@ -29,9 +29,7 @@ ID_KEYS = {"user_id", "policy_id", "document_id", "message_id", "conversation_id
 
 
 async def _upload(visitor: Visitor, text: str = DOCUMENT_TEXT, name: str = FILE_NAME) -> Any:
-    return await visitor.request(
-        "POST", f"{API}/upload", files={"file": (name, synthetic_pdf(text), "application/pdf")}
-    )
+    return await visitor.upload(name=name, content=synthetic_pdf(text))
 
 
 async def _messages_of(site: Site, user_id: uuid.UUID) -> list[uuid.UUID]:
@@ -126,9 +124,7 @@ async def test_a_failed_ingestion_is_marked_and_does_not_use_a_slot(open_site: O
     async with open_site() as site:
         visitor = site.visitor()
         await visitor.start()
-        broken = await visitor.request(
-            "POST", f"{API}/upload", files={"file": ("broken.pdf", b"%PDF-1.4 not really a pdf", "application/pdf")}
-        )
+        broken = await visitor.upload(name="broken.pdf", content=b"%PDF-1.4 not really a pdf")
         assert broken.status_code == 202
         status = await site.scalar(
             "select status || '/' || coalesce(error, '') from documents where id = :d",

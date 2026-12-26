@@ -91,7 +91,43 @@ class NewUpload(BaseModel):
 
 
 class UploadAccepted(BaseModel):
-    event_id: str
+    # Null when the upload had already been completed: nothing new was queued.
+    event_id: str | None
+    policy_id: uuid.UUID
+    document_id: uuid.UUID
+
+
+class UploadLink(BaseModel):
+    url: str
+    method: str
+    headers: dict[str, str]
+    expires_at: datetime
+
+
+class UploadTicket(BaseModel):
+    """A declared document waiting for its file, and where the browser sends the file."""
+
+    document_id: uuid.UUID
+    policy_id: uuid.UUID
+    status: str
+    upload: UploadLink
+
+
+class PendingUpload(BaseModel):
+    """What complete checks the arrived file against."""
+
+    document_id: uuid.UUID
+    policy_id: uuid.UUID
+    status: str
+    storage_key: str
+    sha256: str
+    size_bytes: int | None
+    upload_expires_at: datetime | None
+
+
+class ExistingDocument(BaseModel):
+    """Where a file with the same hash already is, reported with a duplicate."""
+
     policy_id: uuid.UUID
     document_id: uuid.UUID
 
@@ -188,3 +224,10 @@ class QueryAccepted(BaseModel):
     event_id: str
     conversation_id: uuid.UUID
     message_id: uuid.UUID
+
+
+class Acceptance(BaseModel):
+    """The outcome of keeping a checked upload."""
+
+    accepted: bool
+    duplicate_of: ExistingDocument | None = None

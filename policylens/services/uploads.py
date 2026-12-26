@@ -1,0 +1,208 @@
+"""Direct upload to storage (feature 1.9).
+
+The browser never sends a file through the API. It declares the file (name, size, SHA-256, type) and
+gets a signed upload URL valid for 10 minutes, PUTs the file straight to storage, then calls complete.
+Complete reads what arrived and checks its size, PDF header and SHA-256 against the declaration before
+the document is kept and document/uploaded is emitted with ids only.
+"""
+
+import hashlib
+import re
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import PurePath
+
+from policylens.domain.errors import (
+    DuplicateDocument,
+    FileTooLarge,
+    HashMismatch,
+    NotAPdf,
+    NotFound,
+    SizeMismatch,
+    UploadClosed,
+    UploadMissing,
+    UploadRejected,
+)
+from policylens.domain.models import AnonymousSession, ExistingDocument, UploadAccepted, UploadLink, UploadTicket
+from policylens.domain.ports import DocumentUploads, JobQueue, ObjectStorage
+from policylens.services.limits import UsageLimits
+from policylens.services.policies import POLICY_NOT_FOUND, canonical_uuid
+
+DOCUMENT_UPLOADED = "document/uploaded"
+PDF_TYPE = "application/pdf"
+PDF_MAGIC = b"%PDF-"
+LINK_TTL = timedelta(minutes=10)
+AWAITING_UPLOAD = "awaiting_upload"
+FAILED = "failed"
+
+DOCUMENT_NOT_FOUND = "We couldn't find that document."
+NOT_A_PDF = "Only PDF files can be added. Choose the policy document as a PDF."
+NOT_A_PDF_INSIDE = "This file isn't a PDF, even though its name says so. Choose the policy document as a PDF."
+CHANGED_ON_THE_WAY = "The file changed on the way: its checksum doesn't match the file you chose. Upload it again."
+NOT_RECEIVED = "We haven't received the file yet. Wait for the upload to finish, then try again."
+LINK_EXPIRED = "The upload link expired before the file arrived. Add the file again."
+ALREADY_CLOSED = "This upload was turned down, so it can't be completed. Add the file again."
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def human_size(size: int) -> str:
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):g} MB"
+    if size >= 1024:
+        return f"{size / 1024:g} KB"
+    return f"{size} bytes"
+
+
+def display_name(filename: str) -> str:
+    """The name shown in citations: the file's own name without any path or control characters, at most
+    255 characters. It is kept on the document row and never sent to background jobs."""
+    name = " ".join(_CONTROL.sub(" ", PurePath(filename).name).split())
+    return name[:255] or "document.pdf"
+
+
+def parse_document_id(raw: str) -> uuid.UUID:
+    """A malformed id is answered like an unknown one."""
+    try:
+        return canonical_uuid(raw)
+    except ValueError:
+        raise NotFound(DOCUMENT_NOT_FOUND) from None
+
+
+def is_pdf_type(content_type: str) -> bool:
+    return content_type.split(";", 1)[0].strip().lower() == PDF_TYPE
+
+
+def too_large(size: int, limit: int) -> FileTooLarge:
+    return FileTooLarge(f"This file is {human_size(size)}. Files can be up to {human_size(limit)}.")
+
+
+def duplicate(found: ExistingDocument) -> DuplicateDocument:
+    return DuplicateDocument.of(found.policy_id, found.document_id)
+
+
+def check_arrived(content: bytes, *, declared_size: int | None, declared_sha256: str, limit: int) -> None:
+    """Raise the first reason the arrived file can't be kept: too large, not the declared size, not a
+    PDF, or not the declared bytes."""
+    if len(content) > limit:
+        raise too_large(len(content), limit)
+    if declared_size is not None and len(content) != declared_size:
+        raise SizeMismatch(
+            f"The file we received is {human_size(len(content))}, but the file you chose is "
+            f"{human_size(declared_size)}. Upload it again."
+        )
+    if not content.startswith(PDF_MAGIC):
+        raise NotAPdf(NOT_A_PDF_INSIDE)
+    if hashlib.sha256(content).hexdigest() != declared_sha256:
+        raise HashMismatch(CHANGED_ON_THE_WAY)
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class UploadService:
+    def __init__(
+        self,
+        documents: DocumentUploads,
+        storage: ObjectStorage,
+        queue: JobQueue,
+        limits: UsageLimits,
+        max_bytes: int,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._documents = documents
+        self._storage = storage
+        self._queue = queue
+        self._limits = limits
+        self._max_bytes = max_bytes
+        self._clock = clock
+
+    async def start(
+        self,
+        session: AnonymousSession,
+        ip: str | None,
+        policy_id: uuid.UUID,
+        *,
+        filename: str,
+        size_bytes: int,
+        sha256: str,
+        content_type: str,
+        request_id: str | None,
+    ) -> UploadTicket:
+        """Declare a file for one of the session's policies and sign where the browser PUTs it."""
+        name = display_name(filename)
+        if not name.lower().endswith(".pdf") or not is_pdf_type(content_type):
+            raise NotAPdf(NOT_A_PDF)
+        if size_bytes > self._max_bytes:
+            raise too_large(size_bytes, self._max_bytes)
+        # A duplicate is reported before the upload counts against the rate limit.
+        if (found := await self._documents.existing(session.user_id, sha256)) is not None:
+            raise duplicate(found)
+        await self._limits.check_upload(session.id, ip)
+        storage_key = f"documents/{uuid.uuid4().hex}.pdf"
+        expires_at = self._clock() + LINK_TTL
+        document_id = await self._documents.declare(
+            session.user_id,
+            policy_id,
+            storage_key=storage_key,
+            filename=name,
+            sha256=sha256,
+            size_bytes=size_bytes,
+            expires_at=expires_at,
+            request_id=request_id,
+        )
+        if document_id is None:
+            raise NotFound(POLICY_NOT_FOUND)
+        url = self._storage.presign_put(storage_key, PDF_TYPE, int(LINK_TTL.total_seconds()))
+        return UploadTicket(
+            document_id=document_id,
+            policy_id=policy_id,
+            status=AWAITING_UPLOAD,
+            upload=UploadLink(url=url, method="PUT", headers={"Content-Type": PDF_TYPE}, expires_at=expires_at),
+        )
+
+    async def complete(
+        self, session: AnonymousSession, document_id: uuid.UUID, *, request_id: str | None
+    ) -> UploadAccepted:
+        """Check the file that reached storage, keep it, and queue its ingestion."""
+        user_id = session.user_id
+        pending = await self._documents.pending(user_id, document_id)
+        if pending is None:
+            raise NotFound(DOCUMENT_NOT_FOUND)
+        if pending.status == FAILED:
+            raise UploadClosed(ALREADY_CLOSED)
+        if pending.status != AWAITING_UPLOAD:
+            # Already kept: completing again is a harmless retry and queues nothing more.
+            return UploadAccepted(event_id=None, policy_id=pending.policy_id, document_id=document_id)
+        try:
+            content = await self._storage.get(pending.storage_key)
+        except NotFound:
+            if pending.upload_expires_at is not None and pending.upload_expires_at <= self._clock():
+                await self._documents.reject(user_id, document_id, LINK_EXPIRED)
+                raise UploadMissing(LINK_EXPIRED) from None
+            raise UploadMissing(NOT_RECEIVED) from None
+        try:
+            check_arrived(
+                content, declared_size=pending.size_bytes, declared_sha256=pending.sha256, limit=self._max_bytes
+            )
+        except UploadRejected as rejected:
+            await self._storage.delete(pending.storage_key)
+            await self._documents.reject(user_id, document_id, rejected.message)
+            raise
+        outcome = await self._documents.accept(user_id, document_id, request_id=request_id)
+        if outcome.duplicate_of is not None:
+            await self._storage.delete(pending.storage_key)
+            raise duplicate(outcome.duplicate_of)
+        if not outcome.accepted:
+            # Another complete for this document got there first.
+            return UploadAccepted(event_id=None, policy_id=pending.policy_id, document_id=document_id)
+        data = {"user_id": str(user_id), "policy_id": str(pending.policy_id), "document_id": str(document_id)}
+        try:
+            # Only ids: Inngest keeps event data beyond the reach of "Delete my data" and the sweep.
+            event_id = await self._queue.send(DOCUMENT_UPLOADED, data)
+        except BaseException:
+            await self._documents.reopen(user_id, document_id)
+            raise
+        return UploadAccepted(event_id=event_id, policy_id=pending.policy_id, document_id=document_id)

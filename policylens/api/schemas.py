@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictStr
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from policylens.services.policies import NAME_MAX, clean_name
 
@@ -27,9 +27,36 @@ class EventAccepted(BaseModel):
 
 
 class UploadAccepted(BaseModel):
-    event_id: str
+    # Null when the upload had already been completed: nothing new was queued.
+    event_id: str | None
     policy_id: uuid.UUID
     document_id: uuid.UUID
+
+
+class UploadStartIn(BaseModel):
+    """What the browser declares about a file before uploading it straight to storage."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: StrictStr = Field(min_length=1, max_length=1024)
+    size_bytes: StrictInt = Field(ge=1, le=2**53)
+    sha256: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    content_type: StrictStr = Field(min_length=1, max_length=255)
+
+
+class UploadLinkOut(BaseModel):
+    url: str
+    method: str
+    # Send exactly these headers with the upload; the signature covers them.
+    headers: dict[str, str]
+    expires_at: datetime
+
+
+class UploadTicketOut(BaseModel):
+    document_id: uuid.UUID
+    policy_id: uuid.UUID
+    status: str
+    upload: UploadLinkOut
 
 
 class RunStatus(BaseModel):

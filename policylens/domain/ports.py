@@ -3,21 +3,22 @@
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Protocol
 
 from policylens.domain.models import (
+    Acceptance,
     AnonymousSession,
     Answer,
+    ExistingDocument,
     IndexTarget,
     NewQuestion,
-    NewUpload,
     OAuthIdentity,
     OwnedConversation,
     OwnedDocument,
     OwnedPolicy,
     PageKey,
     ParsedDocument,
+    PendingUpload,
     PolicyView,
     Ranked,
     RateDecision,
@@ -42,26 +43,8 @@ class JobQueue(Protocol):
         ...
 
 
-class UploadStore(Protocol):
-    async def save(self, chunks: AsyncIterator[bytes], max_bytes: int) -> Path:
-        """Persist the stream. Raises PayloadTooLarge (and leaves nothing behind) when over max_bytes."""
-        ...
-
-    def read_head(self, path: Path, size: int) -> bytes: ...
-
-    def delete(self, path: Path) -> None: ...
-
-    def path_for(self, storage_key: str) -> Path:
-        """Where a stored file lives. Refuses anything that isn't a storage key save() made."""
-        ...
-
-    def delete_key(self, storage_key: str) -> None:
-        """Delete a stored file by its storage key. Idempotent."""
-        ...
-
-
 class Chunker(Protocol):
-    async def chunk(self, path: str) -> list[str]: ...
+    async def chunk(self, content: bytes, filename: str) -> list[str]: ...
 
 
 class VectorStore(Protocol):
@@ -119,32 +102,43 @@ class SessionStore(Protocol):
         ...
 
 
-class PolicyStore(Protocol):
-    async def check_can_add(self, user_id: uuid.UUID, *, sha256: str, limit: int) -> None:
-        """Raise PolicyLimitReached or DuplicateDocument now, without a lock, so a refused upload is
-        caught before it counts against any rate limit. add_policy_with_document checks again."""
+class DocumentUploads(Protocol):
+    """Documents declared before their file arrives (1.9). Every method is scoped to `user_id`."""
+
+    async def existing(self, user_id: uuid.UUID, sha256: str) -> ExistingDocument | None:
+        """The user's kept document with this hash (not failed, not still awaiting its file), if any."""
         ...
 
-    async def add_policy_with_document(
+    async def declare(
         self,
         user_id: uuid.UUID,
+        policy_id: uuid.UUID,
         *,
         storage_key: str,
-        sha256: str,
         filename: str,
-        limit: int,
-        name: str | None = None,
-        request_id: str | None = None,
-    ) -> NewUpload:
-        """Insert and commit a policy named `name` (or the default name) and its wording document for `user_id`, with a
-        policy.create audit entry, holding a lock on the user so at most `limit` policies that haven't
-        failed exist. Raises PolicyLimitReached, or DuplicateDocument when the user already has a
-        document with this sha256 that hasn't failed. Committed before its job is queued, so the job
-        always finds the rows."""
+        sha256: str,
+        size_bytes: int,
+        expires_at: datetime,
+        request_id: str | None,
+    ) -> uuid.UUID | None:
+        """Insert a document awaiting its file, with a document.create audit entry. None when the
+        policy is not the user's. Raises DuplicateDocument (with the existing ids) for a kept file of
+        the same hash, and Unauthenticated when the user is gone."""
         ...
 
-    async def remove_upload(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
-        """Undo add_policy_with_document (the document goes with its policy) when queueing failed."""
+    async def pending(self, user_id: uuid.UUID, document_id: uuid.UUID) -> PendingUpload | None: ...
+
+    async def accept(self, user_id: uuid.UUID, document_id: uuid.UUID, *, request_id: str | None) -> Acceptance:
+        """Mark a checked upload 'uploaded' with a document.upload audit entry; or, when the user kept
+        a file of the same hash meanwhile, mark it failed and report that one."""
+        ...
+
+    async def reject(self, user_id: uuid.UUID, document_id: uuid.UUID, reason: str) -> None:
+        """Mark a document still awaiting its file as failed, with the reason shown to its owner."""
+        ...
+
+    async def reopen(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        """Undo accept (its audit entry too) when the ingestion event could not be queued."""
         ...
 
 

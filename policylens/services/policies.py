@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 from policylens.domain.errors import NotFound, ValidationFailed
 from policylens.domain.models import AnonymousSession, PageKey, PolicyPage, PolicyView
-from policylens.domain.ports import PolicyLibrary, UploadStore, VectorStore
+from policylens.domain.ports import ObjectStorage, PolicyLibrary, VectorStore
 
 log = logging.getLogger(__name__)
 
@@ -88,9 +88,9 @@ def parse_policy_id(raw: str) -> uuid.UUID:
 
 
 class PolicyService:
-    def __init__(self, library: PolicyLibrary, uploads: UploadStore, vectors: VectorStore, policy_limit: int) -> None:
+    def __init__(self, library: PolicyLibrary, storage: ObjectStorage, vectors: VectorStore, policy_limit: int) -> None:
         self._library = library
-        self._uploads = uploads
+        self._storage = storage
         self._vectors = vectors
         self._policy_limit = policy_limit
 
@@ -129,7 +129,7 @@ class PolicyService:
             raise NotFound(POLICY_NOT_FOUND)
         for f in files:
             await self._vectors.delete_for_document(user_id, f.document_id)
-            self._uploads.delete_key(f.storage_key)
+            await self._storage.delete(f.storage_key)
         if not await self._library.delete(user_id, policy_id, request_id=request_id):
             raise NotFound(POLICY_NOT_FOUND)
         for f in files:

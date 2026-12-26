@@ -16,6 +16,7 @@ Redis (tests/visitors.py).
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -56,10 +57,10 @@ def fill(path: str, ids: dict[str, str]) -> str:
 
 
 def body_for(method: str, path: str) -> dict[str, Any]:
-    if path.endswith("/upload"):
-        from tests.test_acceptance_0_3 import synthetic_pdf
-
-        return {"files": {"file": ("p.pdf", synthetic_pdf("Synthetic clause."), "application/pdf")}}
+    if path.endswith("/documents"):
+        # A direct-upload declaration (1.9) of a file nobody has added yet.
+        digest = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
+        return {"json": {"filename": "p.pdf", "size_bytes": 1000, "sha256": digest, "content_type": "application/pdf"}}
     if method == "PATCH" and "/policies/" in path:
         return {"json": {"name": "Renamed policy"}}
     if method in {"POST", "PUT", "PATCH"}:
@@ -259,7 +260,7 @@ async def test_the_token_never_appears_in_logs_or_urls(open_site: OpenSite) -> N
             await visitor.request("GET", f"{API}/session")
             await uploaded(visitor)
             await visitor.answer()
-            await visitor.request("POST", f"{API}/upload", files={"file": ("x.txt", b"no", "text/plain")})
+            await visitor.upload(name="x.txt", content=b"no")
             await visitor.request("GET", f"{API}/runs/bad!")
             assert (await visitor.request("DELETE", f"{API}/session")).status_code == 204
             visitor.token = token

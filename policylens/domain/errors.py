@@ -4,9 +4,11 @@
 class ServiceError(Exception):
     code = "error"
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, details: dict[str, str] | None = None) -> None:
         super().__init__(message)
         self.message = message
+        # Ids only, shown to the caller next to the message (never content or names).
+        self.details = details
 
 
 class InvalidInput(ServiceError):
@@ -44,8 +46,48 @@ class PolicyLimitReached(ServiceError):
     code = "policy_limit_reached"
 
 
+DUPLICATE_MESSAGE = "You've already added this file. Ask about it on the Ask page, or add a different file."
+
+
 class DuplicateDocument(ServiceError):
     code = "duplicate_document"
+
+    @classmethod
+    def of(cls, policy_id: object, document_id: object) -> "DuplicateDocument":
+        """Reported with where the file already is (ids only)."""
+        return cls(DUPLICATE_MESSAGE, {"policy_id": str(policy_id), "document_id": str(document_id)})
+
+
+class UploadRejected(ServiceError):
+    """An upload that is not acceptable: the message says why in plain words."""
+
+
+class NotAPdf(UploadRejected):
+    code = "not_a_pdf"
+
+
+class FileTooLarge(UploadRejected):
+    code = "file_too_large"
+
+
+class SizeMismatch(UploadRejected):
+    code = "size_mismatch"
+
+
+class HashMismatch(UploadRejected):
+    code = "hash_mismatch"
+
+
+class UploadMissing(ServiceError):
+    """Complete was called before the file reached storage."""
+
+    code = "upload_missing"
+
+
+class UploadClosed(ServiceError):
+    """Complete was called for a document that was already checked."""
+
+    code = "upload_closed"
 
 
 class IngestionFailed(ServiceError):

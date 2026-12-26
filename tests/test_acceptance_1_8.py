@@ -282,6 +282,8 @@ async def test_every_mutation_is_audited_with_its_request_id(open_site: OpenSite
         renamed = await visitor.request("PATCH", f"{POLICIES}/{policy_id}", json={"name": "Audited again"})
         deleted = await visitor.request("DELETE", f"{POLICIES}/{policy_id}")
         uploaded = await visitor.upload()
+        # An upload is three requests (1.9): create the policy, declare the file, complete it.
+        made_for_upload = visitor.responses[-3]
         upload_policy = uploaded.json()["policy_id"]
 
         assert await audit_rows(site, policy_id) == [
@@ -313,7 +315,7 @@ async def test_every_mutation_is_audited_with_its_request_id(open_site: OpenSite
                 "action": "policy.create",
                 "resource_type": "policy",
                 "resource_id": upload_policy,
-                "request_id": rid(uploaded),
+                "request_id": rid(made_for_upload),
             },
         ]
 

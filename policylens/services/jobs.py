@@ -3,7 +3,7 @@ job runner runs them directly, so both behave the same.
 
 Jobs receive and return only ids, counts and statuses. Inngest keeps event data and step and run
 outputs in its own history, out of reach of "Delete my data" and the 7-day sweep, so document text,
-file names, questions and answers never go there: jobs read them from Postgres and the upload store,
+file names, questions and answers never go there: jobs read them from Postgres and object storage,
 and write their results back to Postgres, all owned by the session's user.
 """
 
@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from policylens.domain.errors import IngestionFailed, InvalidInput
 from policylens.domain.models import AnswerRef, DocumentRef, IndexResult
-from policylens.domain.ports import ConversationStore, DocumentIndexStore, UploadStore
+from policylens.domain.ports import ConversationStore, DocumentIndexStore, ObjectStorage
 from policylens.services.rag import RagService
 
 log = logging.getLogger("policylens.jobs")
@@ -64,12 +64,12 @@ class JobRunner:
         rag: RagService,
         documents: DocumentIndexStore,
         conversations: ConversationStore,
-        uploads: UploadStore,
+        storage: ObjectStorage,
     ) -> None:
         self._rag = rag
         self._documents = documents
         self._conversations = conversations
-        self._uploads = uploads
+        self._storage = storage
 
     async def index(self, data: Mapping[str, Any]) -> IndexResult:
         """Load, chunk, embed and upsert one document, keeping its status on the row. Returns a count."""
@@ -85,7 +85,7 @@ class JobRunner:
             source=target.filename or "document.pdf",
         )
         try:
-            doc = await self._rag.load(str(self._uploads.path_for(target.storage_key)), ref)
+            doc = await self._rag.load(await self._storage.get(target.storage_key), ref)
             if not doc.chunks:
                 raise IngestionFailed(UNREADABLE)
             result = await self._rag.index(doc)

@@ -5,15 +5,18 @@ same as for a row that does not exist, so no endpoint can tell the two apart.
 """
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import ColumnElement, delete, exists, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from policylens.db.tables import AuditLog, Conversation, Document, Message, Policy, User
-from policylens.domain.errors import DuplicateDocument, NotFound, PolicyLimitReached, Unauthenticated
+from policylens.domain.errors import DUPLICATE_MESSAGE, DuplicateDocument, NotFound, PolicyLimitReached, Unauthenticated
 from policylens.domain.models import (
+    Acceptance,
     Answer,
+    ExistingDocument,
     IndexTarget,
     NewQuestion,
     NewUpload,
@@ -21,6 +24,7 @@ from policylens.domain.models import (
     OwnedDocument,
     OwnedPolicy,
     PageKey,
+    PendingUpload,
     PolicyView,
     StoredFile,
     StoredQuestion,
@@ -28,7 +32,8 @@ from policylens.domain.models import (
 
 # A failed ingestion does not hold a policy slot, and its file may be uploaded again.
 FAILED = "failed"
-DUPLICATE_MESSAGE = "You've already added this file. Ask about it on the Ask page, or add a different file."
+# Declared, but the file has not been checked yet (1.9): not a duplicate of anything.
+AWAITING_UPLOAD = "awaiting_upload"
 CONVERSATION_NOT_FOUND = "We couldn't find that conversation."
 # Policy status that follows each document status.
 _POLICY_STATUS = {"indexing": "processing", "ready": "ready", "failed": "failed"}
@@ -46,9 +51,25 @@ def counted_policies(user_id: uuid.UUID) -> ColumnElement[bool]:
     return (Policy.user_id == user_id) & (Policy.status != FAILED)
 
 
+def _kept(user_id: uuid.UUID, sha256: str) -> ColumnElement[bool]:
+    """The user's documents with this hash whose file was checked and kept."""
+    return (
+        (Document.user_id == user_id) & (Document.sha256 == sha256) & Document.status.not_in((FAILED, AWAITING_UPLOAD))
+    )
+
+
+async def _existing(
+    s: AsyncSession, user_id: uuid.UUID, sha256: str, excluding: uuid.UUID | None = None
+) -> ExistingDocument | None:
+    query = select(Document.policy_id, Document.id.label("document_id")).where(_kept(user_id, sha256))
+    if excluding is not None:
+        query = query.where(Document.id != excluding)
+    row = (await s.execute(query.order_by(Document.created_at, Document.id).limit(1))).one_or_none()
+    return ExistingDocument.model_validate(row, from_attributes=True) if row else None
+
+
 async def _check_can_add(s: AsyncSession, user_id: uuid.UUID, sha256: str, limit: int) -> None:
-    duplicate = exists().where(Document.user_id == user_id, Document.sha256 == sha256, Document.status != FAILED)
-    if await s.scalar(select(duplicate)):
+    if await s.scalar(select(exists().where(_kept(user_id, sha256)))):
         raise DuplicateDocument(DUPLICATE_MESSAGE)
     await _check_cap(s, user_id, limit)
 
@@ -69,12 +90,21 @@ def _view(row: Any) -> PolicyView:
 
 
 async def _audit(
-    s: AsyncSession, user_id: uuid.UUID, action: str, policy_id: uuid.UUID, request_id: str | None
+    s: AsyncSession,
+    user_id: uuid.UUID,
+    action: str,
+    resource_id: uuid.UUID,
+    request_id: str | None,
+    resource_type: str = "policy",
 ) -> None:
     # Ids only: the audit trail outlives the session, so it never holds a name or any content.
     await s.execute(
         insert(AuditLog).values(
-            actor_id=user_id, action=action, resource_type="policy", resource_id=str(policy_id), request_id=request_id
+            actor_id=user_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=str(resource_id),
+            request_id=request_id,
         )
     )
 
@@ -257,6 +287,129 @@ class SqlPolicyRepository:
                         AuditLog.actor_id == user_id,
                         AuditLog.resource_type == "policy",
                         AuditLog.resource_id == str(policy_id),
+                    )
+                )
+
+
+class SqlDocumentUploads:
+    """Documents declared before their file arrives (1.9), checked on complete, always through the owner."""
+
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self._sessions = sessions
+
+    async def existing(self, user_id: uuid.UUID, sha256: str) -> ExistingDocument | None:
+        async with self._sessions() as s:
+            return await _existing(s, user_id, sha256)
+
+    async def declare(
+        self,
+        user_id: uuid.UUID,
+        policy_id: uuid.UUID,
+        *,
+        storage_key: str,
+        filename: str,
+        sha256: str,
+        size_bytes: int,
+        expires_at: datetime,
+        request_id: str | None,
+    ) -> uuid.UUID | None:
+        """A new document waiting for its file, or None when the policy is not this user's."""
+        async with self._sessions.begin() as s:
+            await _lock_owner(s, user_id)
+            owned = await s.scalar(select(Policy.id).where(Policy.id == policy_id, Policy.user_id == user_id))
+            if owned is None:
+                return None
+            if (found := await _existing(s, user_id, sha256)) is not None:
+                raise DuplicateDocument.of(found.policy_id, found.document_id)
+            document_id: uuid.UUID = (
+                await s.execute(
+                    insert(Document)
+                    .values(
+                        user_id=user_id,
+                        policy_id=policy_id,
+                        kind="wording",
+                        storage_key=storage_key,
+                        filename=filename,
+                        sha256=sha256,
+                        size_bytes=size_bytes,
+                        upload_expires_at=expires_at,
+                        status=AWAITING_UPLOAD,
+                    )
+                    .returning(Document.id)
+                )
+            ).scalar_one()
+            await _audit(s, user_id, "document.create", document_id, request_id, "document")
+        return document_id
+
+    async def pending(self, user_id: uuid.UUID, document_id: uuid.UUID) -> PendingUpload | None:
+        columns = (
+            Document.id.label("document_id"),
+            Document.policy_id,
+            Document.status,
+            Document.storage_key,
+            Document.sha256,
+            Document.size_bytes,
+            Document.upload_expires_at,
+        )
+        async with self._sessions() as s:
+            row = (
+                await s.execute(select(*columns).where(Document.id == document_id, Document.user_id == user_id))
+            ).one_or_none()
+        return PendingUpload.model_validate(row, from_attributes=True) if row else None
+
+    async def accept(self, user_id: uuid.UUID, document_id: uuid.UUID, *, request_id: str | None) -> Acceptance:
+        """Keep a checked file, unless the user already kept one with the same hash: then this one fails.
+        The owner's row lock orders concurrent completes, so two copies can't both be kept."""
+        async with self._sessions.begin() as s:
+            await _lock_owner(s, user_id)
+            row = (
+                await s.execute(
+                    select(Document.sha256, Document.status)
+                    .where(Document.id == document_id, Document.user_id == user_id)
+                    .with_for_update()
+                )
+            ).one_or_none()
+            if row is None or row.status != AWAITING_UPLOAD:
+                return Acceptance(accepted=False)
+            if (found := await _existing(s, user_id, row.sha256, excluding=document_id)) is not None:
+                await s.execute(
+                    update(Document)
+                    .where(Document.id == document_id, Document.user_id == user_id)
+                    .values(status=FAILED, error=DUPLICATE_MESSAGE, upload_expires_at=None)
+                )
+                return Acceptance(accepted=False, duplicate_of=found)
+            await s.execute(
+                update(Document)
+                .where(Document.id == document_id, Document.user_id == user_id)
+                .values(status="uploaded", error=None)
+            )
+            await _audit(s, user_id, "document.upload", document_id, request_id, "document")
+        return Acceptance(accepted=True)
+
+    async def reject(self, user_id: uuid.UUID, document_id: uuid.UUID, reason: str) -> None:
+        async with self._sessions.begin() as s:
+            await s.execute(
+                update(Document)
+                .where(Document.id == document_id, Document.user_id == user_id, Document.status == AWAITING_UPLOAD)
+                .values(status=FAILED, error=reason, upload_expires_at=None)
+            )
+
+    async def reopen(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        """Undo an accept whose ingestion event could not be queued, its audit entry included, so
+        complete can be called again."""
+        async with self._sessions.begin() as s:
+            reopened = await s.scalar(
+                update(Document)
+                .where(Document.id == document_id, Document.user_id == user_id, Document.status == "uploaded")
+                .values(status=AWAITING_UPLOAD)
+                .returning(Document.id)
+            )
+            if reopened is not None:
+                await s.execute(
+                    delete(AuditLog).where(
+                        AuditLog.actor_id == user_id,
+                        AuditLog.action == "document.upload",
+                        AuditLog.resource_id == str(document_id),
                     )
                 )
 

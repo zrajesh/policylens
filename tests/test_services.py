@@ -1,28 +1,21 @@
 """Services tested against in-memory fakes of their ports."""
 
-import hashlib
 import uuid
-from pathlib import Path
 
 import pytest
 
 from policylens.adapters.ratelimit import InMemoryRateLimiter
 from policylens.domain.errors import (
-    DuplicateDocument,
     InvalidInput,
     NotFound,
-    PayloadTooLarge,
-    PolicyLimitReached,
     RateLimited,
-    Unauthenticated,
     UpstreamUnavailable,
 )
 from policylens.domain.models import Answer, ChunkedDocument, DocumentRef, RunState, SearchResult
-from policylens.repositories.uploads import LocalUploadStore
-from policylens.services.ingest import INGEST_EVENT, IngestService, display_name, safe_source_id
 from policylens.services.limits import Limits, UsageLimits
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService, build_messages, chunk_id
+from policylens.services.uploads import display_name
 from tests.fakes import (
     USER_A,
     USER_B,
@@ -30,12 +23,9 @@ from tests.fakes import (
     FakeConversations,
     FakeEmbedder,
     FakeLLM,
-    FakePolicies,
     FakeQueue,
     FakeStore,
     anon_session,
-    files_in,
-    stream,
 )
 
 PDF = b"%PDF-1.7 synthetic"
@@ -54,122 +44,6 @@ def limits(**overrides: int) -> UsageLimits:
     return UsageLimits(InMemoryRateLimiter(), Limits(**(vars(OPEN) | overrides)))
 
 
-def ingest(
-    tmp_path: Path,
-    queue: FakeQueue,
-    max_bytes: int = 1024,
-    policies: FakePolicies | None = None,
-    usage: UsageLimits | None = None,
-) -> IngestService:
-    return IngestService(
-        LocalUploadStore(tmp_path), policies or FakePolicies(), queue, usage or limits(), max_bytes, policy_limit=3
-    )
-
-
-async def test_ingest_stores_file_records_rows_and_queues_an_owned_event(tmp_path: Path) -> None:
-    queue, policies = FakeQueue(), FakePolicies()
-    session = anon_session(USER_A)
-    accepted = await ingest(tmp_path, queue, policies=policies).submit(
-        session, "198.18.0.1", "My Policy (2026).pdf", stream(PDF[:4], PDF[4:])
-    )
-    assert accepted.event_id == "01JABCDEFGHJKMNPQRSTVWXYZ0"
-    [(name, data)] = queue.sent
-    assert name == INGEST_EVENT
-    # Only ids reach the job queue: no path, no file name, no content.
-    assert data == {
-        "user_id": str(USER_A),
-        "policy_id": str(accepted.policy_id),
-        "document_id": str(accepted.document_id),
-    }
-    [(owner, created, storage_key, sha256)] = policies.rows
-    assert owner == USER_A
-    assert (created.policy_id, created.document_id) == (accepted.policy_id, accepted.document_id)
-    assert (tmp_path / storage_key).read_bytes() == PDF
-    assert sha256 == hashlib.sha256(PDF).hexdigest()
-    assert policies.filenames[created.document_id] == "My Policy (2026).pdf"
-
-
-@pytest.mark.parametrize("name", ["notes.txt", "policy.pdf.exe", "", None])
-async def test_ingest_rejects_non_pdf_names(tmp_path: Path, name: str | None) -> None:
-    queue = FakeQueue()
-    if not name:
-        # Missing name falls back to document.pdf, so it is checked by content instead.
-        with pytest.raises(InvalidInput, match="not a valid PDF"):
-            await ingest(tmp_path, queue).submit(anon_session(), None, name, stream(b"hello"))
-    else:
-        with pytest.raises(InvalidInput, match="Only PDF"):
-            await ingest(tmp_path, queue).submit(anon_session(), None, name, stream(PDF))
-    assert queue.sent == []
-    assert files_in(tmp_path) == []
-
-
-async def test_ingest_rejects_content_that_is_not_pdf(tmp_path: Path) -> None:
-    with pytest.raises(InvalidInput, match="not a valid PDF"):
-        await ingest(tmp_path, FakeQueue()).submit(anon_session(), None, "fake.pdf", stream(b"<html>"))
-    assert files_in(tmp_path) == []
-
-
-async def test_ingest_rejects_oversized_upload_and_leaves_nothing(tmp_path: Path) -> None:
-    with pytest.raises(PayloadTooLarge):
-        await ingest(tmp_path, FakeQueue(), max_bytes=10).submit(anon_session(), None, "big.pdf", stream(PDF, PDF))
-    assert files_in(tmp_path) == []
-
-
-async def test_ingest_accepts_upload_exactly_at_limit(tmp_path: Path) -> None:
-    await ingest(tmp_path, FakeQueue(), max_bytes=len(PDF)).submit(anon_session(), None, "edge.pdf", stream(PDF))
-    assert len(files_in(tmp_path)) == 1
-
-
-async def test_ingest_rolls_back_rows_and_removes_file_when_queue_is_down(tmp_path: Path) -> None:
-    policies = FakePolicies()
-    with pytest.raises(UpstreamUnavailable):
-        await ingest(tmp_path, FakeQueue(fail=True), policies=policies).submit(
-            anon_session(), None, "a.pdf", stream(PDF)
-        )
-    assert files_in(tmp_path) == []
-    assert policies.rows == [] and len(policies.removed) == 1
-
-
-async def test_ingest_refuses_a_fourth_policy_and_leaves_no_file(tmp_path: Path) -> None:
-    queue = FakeQueue()
-    with pytest.raises(PolicyLimitReached):
-        await ingest(tmp_path, queue, policies=FakePolicies(existing=3)).submit(
-            anon_session(), None, "a.pdf", stream(PDF)
-        )
-    assert files_in(tmp_path) == []
-    assert queue.sent == []
-
-
-async def test_ingest_for_a_user_deleted_meanwhile_is_unauthenticated(tmp_path: Path) -> None:
-    with pytest.raises(Unauthenticated):
-        await ingest(tmp_path, FakeQueue(), policies=FakePolicies(known_users=[])).submit(
-            anon_session(), None, "a.pdf", stream(PDF)
-        )
-    assert files_in(tmp_path) == []
-
-
-async def test_ingest_is_rate_limited_and_leaves_no_file(tmp_path: Path) -> None:
-    service = ingest(tmp_path, FakeQueue(), usage=limits(uploads_per_session=1))
-    session = anon_session()
-    await service.submit(session, "198.18.0.1", "a.pdf", stream(PDF))
-    with pytest.raises(RateLimited) as caught:
-        await service.submit(session, "198.18.0.2", "b.pdf", stream(PDF + b" another"))
-    assert 0 < caught.value.retry_after_s <= 3600
-    assert len(files_in(tmp_path)) == 1
-
-
-async def test_a_duplicate_is_refused_before_it_uses_upload_quota(tmp_path: Path) -> None:
-    usage = limits(uploads_per_session=2)
-    service = ingest(tmp_path, FakeQueue(), usage=usage)
-    session = anon_session()
-    await service.submit(session, None, "a.pdf", stream(PDF))
-    for _ in range(3):
-        with pytest.raises(DuplicateDocument):
-            await service.submit(session, None, "copy.pdf", stream(PDF))
-    await service.submit(session, None, "b.pdf", stream(PDF + b" another"))
-    assert len(files_in(tmp_path)) == 2
-
-
 @pytest.mark.parametrize(
     ("given", "shown"),
     [
@@ -181,11 +55,6 @@ async def test_a_duplicate_is_refused_before_it_uses_upload_quota(tmp_path: Path
 )
 def test_display_names_have_no_path_or_control_characters(given: str, shown: str) -> None:
     assert display_name(given) == shown
-
-
-def test_safe_source_id_strips_paths_and_unsafe_characters() -> None:
-    assert safe_source_id("../../etc/passwd.pdf") == "passwd.pdf"
-    assert safe_source_id("a b/c d.pdf") == "c_d.pdf"
 
 
 async def test_query_stores_the_question_and_queues_only_ids() -> None:
@@ -287,7 +156,7 @@ async def test_rag_index_of_empty_document_does_nothing() -> None:
 
 
 async def test_rag_load_uses_chunker() -> None:
-    doc = await RagService(FakeChunker(["a", "b"]), FakeEmbedder(), FakeStore(), FakeLLM()).load("/x.pdf", REF)
+    doc = await RagService(FakeChunker(["a", "b"]), FakeEmbedder(), FakeStore(), FakeLLM()).load(b"%PDF-1.7", REF)
     assert doc == ChunkedDocument(chunks=["a", "b"], ref=REF)
 
 

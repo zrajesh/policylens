@@ -28,6 +28,12 @@ _CODES = {
 _STATUS = {code: status for status, code in _CODES.items()} | {
     "policy_limit_reached": 409,
     "duplicate_document": 409,
+    "upload_missing": 409,
+    "upload_closed": 409,
+    "file_too_large": 413,
+    "not_a_pdf": 422,
+    "size_mismatch": 422,
+    "hash_mismatch": 422,
     "ingestion_failed": 422,
 }
 
@@ -61,7 +67,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ServiceError)
     async def _service(_: Request, exc: ServiceError) -> JSONResponse:
-        response = envelope(exc.code, exc.message, _STATUS.get(exc.code, 400))
+        response = envelope(exc.code, exc.message, _STATUS.get(exc.code, 400), exc.details)
         if isinstance(exc, RateLimited):
             response.headers["Retry-After"] = str(exc.retry_after_s)
         return response
