@@ -233,6 +233,7 @@ class Document(Base):
         CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
         CheckConstraint("pages is null or pages > 0", name="pages"),
         CheckConstraint("version > 0", name="version"),
+        CheckConstraint("filename is null or length(filename) between 1 and 255", name="filename_length"),
         # A document belongs to a policy of the same user.
         ForeignKeyConstraint(
             ["policy_id", "user_id"],
@@ -251,6 +252,8 @@ class Document(Base):
     user_id: Mapped[uuid.UUID] = _user_fk()
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     storage_key: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    # The name the file was uploaded with, shown in citations (never sent to background jobs).
+    filename: Mapped[str | None] = mapped_column(Text)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     pages: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")

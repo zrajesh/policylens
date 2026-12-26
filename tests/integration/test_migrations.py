@@ -62,3 +62,37 @@ async def test_0002_downgrades_with_anonymous_data_and_upgrades_again(migrated_d
             await conn.execute(text("delete from users where id = :u"), {"u": account})
     finally:
         await engine.dispose()
+
+
+async def test_0003_downgrades_and_upgrades_the_document_filename(migrated_db_url: str) -> None:
+    engine = create_async_engine(migrated_db_url, poolclass=NullPool)
+
+    async def has_filename() -> bool:
+        async with engine.connect() as conn:
+            found = await conn.execute(
+                text(
+                    "select 1 from information_schema.columns "
+                    "where table_name = 'documents' and column_name = 'filename'"
+                )
+            )
+            return found.first() is not None
+
+    try:
+        assert await has_filename()
+        async with engine.begin() as conn:
+            for bad in ("", "x" * 256):
+                with pytest.raises(Exception, match="ck_documents_filename_length"):
+                    async with conn.begin_nested():
+                        await conn.execute(
+                            text(
+                                "insert into documents (policy_id, user_id, kind, storage_key, sha256, filename) "
+                                "values (gen_random_uuid(), gen_random_uuid(), 'wording', 'k', :s, :f)"
+                            ),
+                            {"s": "a" * 64, "f": bad},
+                        )
+        await asyncio.to_thread(alembic, migrated_db_url, "downgrade", "0002")
+        assert not await has_filename()
+        await asyncio.to_thread(alembic, migrated_db_url, "upgrade", "head")
+        assert await has_filename()
+    finally:
+        await engine.dispose()
