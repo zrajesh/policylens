@@ -82,9 +82,7 @@ class RagService:
         text = await self._llm.complete(build_messages(question, found.contexts), max_tokens=1024, temperature=0.2)
         return Answer(answer=text, sources=found.sources, num_contexts=len(found.contexts))
 
-    async def ask(
-        self, question: str, top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
-    ) -> Answer:
+    async def ask(self, question: str, top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None) -> Answer:
         """Search the user's own chunks, then answer. If a provider is down or too slow, reply with the
         fallback instead of failing."""
         try:

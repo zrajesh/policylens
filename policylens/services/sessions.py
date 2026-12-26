@@ -121,7 +121,7 @@ class SessionService:
         log.info("session data purged", extra={"user_id": str(user_id)})
 
     async def end(self, session: AnonymousSession) -> None:
-        """"Delete my data": purge the session's data now."""
+        """ "Delete my data": purge the session's data now."""
         await self.purge(session.user_id)
 
     async def sweep(self, now: datetime | None = None) -> SweepResult:

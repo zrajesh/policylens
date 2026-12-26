@@ -185,6 +185,7 @@ test.describe('layout at each breakpoint (section 4.1)', () => {
       await page.goto('/home')
       const area = page.locator('#sidebar-nav')
       const links = area.getByRole('link')
+      await expect(links.first()).toBeVisible()
       const count = await links.count()
       expect(count).toBeGreaterThan(3)
       // Scrolled into view, each link sits wholly inside the sidebar's nav area, so nothing covers it.
@@ -306,6 +307,7 @@ test.describe('mobile tab bar', () => {
       await page.setViewportSize({ width: 375, height: 700 })
       await page.goto('/home')
       const tabs = page.getByRole('navigation', { name: 'Tabs' })
+      await expect(tabs).toBeInViewport()
       await page.evaluate(() => {
         document.getElementById('main')?.append(Object.assign(document.createElement('div'), { style: 'height:3000px' }))
       })
