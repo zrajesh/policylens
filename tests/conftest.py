@@ -5,6 +5,8 @@ from policylens.adapters.registry import CAPABILITIES, PROVIDER_KEYS
 
 # Tests run the app in Inngest dev mode; production mode needs signing keys (see Settings.validate).
 os.environ.setdefault("INNGEST_DEV", "1")
+# APP_ENV has no default (Settings.validate); the suite is the test environment, so simulators are allowed.
+os.environ["APP_ENV"] = "test"
 
 # The suite always runs on simulators: no provider key from the environment or a .env file reaches it.
 for _name in PROVIDER_KEYS:

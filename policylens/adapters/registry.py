@@ -128,7 +128,12 @@ def build_providers(
     sim_secret = secrets.token_bytes(32)  # per process: simulated links can't be forged from outside
     real: dict[str, Callable[[], Any]] = {
         "llm": lambda: OpenAICompatibleLLM(
-            _key(s.openai_api_key), s.llm_model, s.openai_base_url, retry("llm"), transport
+            _key(s.openai_api_key),
+            s.llm_model,
+            s.openai_base_url,
+            retry("llm"),
+            transport,
+            complete_s=s.llm_complete_timeout_s,
         ),
         "embeddings": lambda: OpenAIEmbedder(
             _key(s.openai_api_key), s.embed_model, s.openai_base_url, s.embed_dim, retry("embeddings"), transport

@@ -7,7 +7,10 @@ Status: accepted (feature 0.3)
   simulator), `simulator`, or the provider's name. Naming a provider without its keys, or an unknown
   name, or only some of a provider's keys, fails at startup. Simulators run only when `APP_ENV` is
   `development` or `test` (matched case-insensitively); any other value refuses them, and an unknown
-  `APP_ENV` fails startup. The container image sets `APP_ENV=production`, so it fails closed; the local
+  `APP_ENV` fails startup. `APP_ENV` has no default: a missing value fails startup, so a deployment
+  that forgets it cannot quietly run simulated sign-in or malware scanning. `init.sh`, the smoke test
+  and `.env.example` set `development`; the test suite sets `test`. A key that is empty or only
+  whitespace counts as missing. The container image sets `APP_ENV=production`, so it fails closed; the local
   Compose app profile sets `development`. A simulated malware scanner or Google sign-in in a deployed
   environment would be a hole, not a convenience.
 - **Providers chosen** (all reversible, each behind a port in `domain/ports.py`):
@@ -25,7 +28,9 @@ Status: accepted (feature 0.3)
   Request-path adapters (LLM, embeddings, reranker, email, OAuth) get 2 s for the whole call, retries
   included, with up to 1.5 s per attempt. Background adapters that move whole files (parser, storage,
   malware scan) get 30 s per attempt and 180 s per call; the parser's 300 s deadline covers its whole
-  job (upload, polling, result).
+  job (upload, polling, result). An operation made of several calls shares one budget: Google
+  sign-in's token and userinfo requests together stay within 2 s (`Retry.deadline()` and
+  `deadline_at`).
 - **No retries on top of retries.** Inngest steps turn a provider failure into `NonRetriableError`,
   because the adapter already retried; otherwise Inngest's own retries multiply the calls.
 - **Fallback.** `RagService.ask` replies with a fixed "can't answer right now" message, marked
@@ -34,7 +39,11 @@ Status: accepted (feature 0.3)
   criterion (1 call + 3 retries).
 - **Streaming.** Every LLM call streams (`complete()` collects the stream), so the 2 s budget bounds
   the time until the answer starts, not the whole generation. After that each gap between chunks is
-  bounded by the attempt timeout and the whole answer by 60 s. A server that ignores `stream` and
+  bounded by the attempt timeout and the whole streamed answer by 60 s. `complete()` collects the
+  stream, so no one sees anything until it ends: its whole call is capped at `LLM_COMPLETE_TIMEOUT_S`
+  (default 20 s), and running out gives the fallback reply. `complete()` runs only in the ask
+  workflow (a background Inngest step); the HTTP request that starts it returns 202 at once. An answer
+  cannot be generated in 2 s, so the 2 s request-path rule applies to time to first token. A server that ignores `stream` and
   sends one JSON body is read within the attempt.
 - **Email retries are idempotent.** Resend gets one `Idempotency-Key` for all attempts of a send.
 - **Simulators are deterministic**: hashed bag-of-words embeddings (similar text, similar vectors),

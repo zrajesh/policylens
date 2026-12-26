@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# A local run is development unless the caller says otherwise; the app itself has no default.
+export APP_ENV="${APP_ENV:-development}"
+
 echo "1/5 Installing dependencies"
 command -v uv >/dev/null || { curl -LsSf https://astral.sh/uv/install.sh | sh; export PATH="$HOME/.local/bin:$PATH"; }
 uv sync --frozen 2>/dev/null || uv sync

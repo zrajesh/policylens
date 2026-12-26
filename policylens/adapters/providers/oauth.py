@@ -60,6 +60,8 @@ class GoogleOAuth:
             "grant_type": "authorization_code",
             "code_verifier": code_verifier,
         }
+        # Token and userinfo are one sign-in: they share a single request-path budget.
+        until = self._retry.deadline()
         async with client(self._transport, self.policy.timeout_s) as http:
 
             async def token() -> str:
@@ -68,7 +70,7 @@ class GoogleOAuth:
                     raise malformed("access_token")
                 return str(data["access_token"])
 
-            access_token = await self._retry.call("oauth.token", token)
+            access_token = await self._retry.call("oauth.token", token, deadline_at=until)
 
             async def userinfo() -> OAuthIdentity:
                 response = await http.get(USERINFO_URL, headers={"Authorization": f"Bearer {access_token}"})
@@ -83,7 +85,7 @@ class GoogleOAuth:
                 except (KeyError, TypeError) as exc:
                     raise malformed("sub, email") from exc
 
-            return await self._retry.call("oauth.userinfo", userinfo)
+            return await self._retry.call("oauth.userinfo", userinfo, deadline_at=until)
 
 
 class SimulatedOAuth:

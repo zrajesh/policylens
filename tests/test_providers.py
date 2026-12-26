@@ -16,7 +16,7 @@ from policylens.adapters.providers.parser import LlamaParseParser, SimulatedPars
 from policylens.adapters.providers.reranker import CohereReranker, SimulatedReranker
 from policylens.adapters.providers.storage import S3Storage, SimulatedStorage, validate_key
 from policylens.adapters.registry import CAPABILITIES, PROVIDER_KEYS, build_providers, resolve
-from policylens.adapters.resilience import Retry, RetryPolicy
+from policylens.adapters.resilience import REQUEST_PATH_MAX_TIMEOUT_S, Retry, RetryPolicy
 from policylens.core.settings import ConfigError, Settings
 from policylens.domain.errors import InvalidInput, NotFound, UpstreamUnavailable
 
@@ -43,7 +43,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pytest.MonkeyP
         monkeypatch.delenv(name, raising=False)
     for cap in CAPABILITIES:
         monkeypatch.delenv(f"{cap.upper()}_PROVIDER", raising=False)
-    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("SIM_DIR", str(tmp_path))
     return monkeypatch
 
@@ -621,3 +621,90 @@ async def test_workflow_failures_are_not_retried_by_inngest() -> None:
 
     with pytest.raises(inngest.NonRetriableError, match="parser.upload"):
         await _once(down)
+
+
+# Findings of the first 0.3 evaluation -------------------------------------------------------------
+
+
+async def test_google_sign_in_stays_within_one_request_path_budget() -> None:
+    """Token and userinfo share the 2 s budget: a slow token step leaves less time for userinfo."""
+    import asyncio
+    import time
+
+    from policylens.adapters.registry import REQUEST_PATH
+
+    calls: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/token":
+            await asyncio.sleep(1.4)
+            return httpx.Response(200, json={"access_token": "t"})
+        await asyncio.sleep(10)  # userinfo hangs
+        return httpx.Response(200, json={})
+
+    oauth = GoogleOAuth("id", "secret", Retry(REQUEST_PATH), mock(handler))
+    started = time.monotonic()
+    with pytest.raises(UpstreamUnavailable):
+        await oauth.exchange_code("code", "verifier", "http://app.test/cb")
+    elapsed = time.monotonic() - started
+    assert elapsed <= REQUEST_PATH_MAX_TIMEOUT_S + 0.1
+    assert calls[0] == "/token" and "/v1/userinfo" in calls
+
+
+async def test_a_collected_answer_that_runs_too_long_becomes_the_fallback() -> None:
+    """complete() gathers the whole answer, so its total time is capped; the caller then degrades."""
+    import asyncio
+    import time
+
+    from policylens.services.rag import FALLBACK_ANSWER, RagService
+    from tests.fakes import FakeChunker, FakeEmbedder, FakeStore
+
+    class Drip(httpx.AsyncByteStream):
+        async def __aiter__(self):  # type: ignore[no-untyped-def]
+            while True:
+                await asyncio.sleep(0.05)  # healthy gaps, but it never ends
+                yield sse("x").removesuffix(b"data: [DONE]\n\n")
+
+    llm = OpenAICompatibleLLM(
+        "k",
+        "m",
+        "http://llm.test/v1",
+        fast_retry(),
+        mock(lambda r: httpx.Response(200, stream=Drip(), headers=SSE)),
+        complete_s=0.3,
+    )
+    started = time.monotonic()
+    with pytest.raises(UpstreamUnavailable, match="ran out of time"):
+        await llm.complete([{"role": "user", "content": "x"}])
+    assert time.monotonic() - started < 0.6
+
+    store = FakeStore([{"text": "Room rent 1%", "source": "a.pdf"}])
+    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, llm).ask("rent?", 3)
+    assert (answer.answer, answer.degraded) == (FALLBACK_ANSWER, True)
+
+
+def test_the_collected_answer_cap_is_configurable(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("OPENAI_API_KEY", "sk-test")
+    clean_env.setenv("LLM_COMPLETE_TIMEOUT_S", "7.5")
+    providers = build_providers(Settings())
+    assert providers.llm._complete_s == 7.5  # type: ignore[attr-defined]
+
+
+def test_a_missing_app_env_fails_at_startup(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.delenv("APP_ENV", raising=False)
+    with pytest.raises(ConfigError, match="APP_ENV is not set"):
+        Settings().validate()
+    # Even if startup validation were skipped, simulators would still be refused.
+    with pytest.raises(ConfigError, match="Simulators are not allowed"):
+        build_providers(Settings())
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t\n"])
+def test_a_blank_key_counts_as_missing(clean_env: pytest.MonkeyPatch, blank: str) -> None:
+    clean_env.setenv("OPENAI_API_KEY", blank)
+    assert Settings().openai_api_key is None
+    assert resolve("llm", Settings()) == "simulator"
+    clean_env.setenv("APP_ENV", "production")
+    with pytest.raises(ConfigError):
+        build_providers(Settings())

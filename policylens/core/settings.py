@@ -16,6 +16,11 @@ def _env(name: str, default: str) -> str:
     return os.getenv(name, default)
 
 
+def _secret(name: str) -> str | None:
+    """A key that is unset, empty or only whitespace counts as missing."""
+    return (os.getenv(name) or "").strip() or None
+
+
 def _env_int(name: str, default: int) -> int:
     return int(os.getenv(name, str(default)))
 
@@ -26,7 +31,9 @@ ENVIRONMENTS = frozenset({"development", "test", "staging", "production"})
 @dataclass(frozen=True)
 class Settings:
     service_name: str = "policylens"
-    environment: str = field(default_factory=lambda: _env("APP_ENV", "development").strip().lower())
+    # No default: a deployment that forgets APP_ENV must not quietly run as development (simulated
+    # sign-in and malware scan). Local scripts and the test suite set it explicitly.
+    environment: str = field(default_factory=lambda: _env("APP_ENV", "").strip().lower())
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
     upload_dir: Path = field(default_factory=lambda: Path(_env("UPLOAD_DIR", "uploads")).resolve())
     max_upload_bytes: int = field(default_factory=lambda: _env_int("MAX_UPLOAD_BYTES", 25 * 1024 * 1024))
@@ -44,11 +51,13 @@ class Settings:
     inngest_api_base: str = field(default_factory=lambda: _env("INNGEST_API_BASE", "http://127.0.0.1:8288/v1"))
     # Production mode (signed requests) unless dev mode is asked for explicitly.
     inngest_dev: bool = field(default_factory=lambda: _env("INNGEST_DEV", "0") == "1")
-    inngest_base_url: str | None = field(default_factory=lambda: os.getenv("INNGEST_BASE_URL") or None)
+    inngest_base_url: str | None = field(default_factory=lambda: _secret("INNGEST_BASE_URL"))
     health_timeout_s: float = field(default_factory=lambda: float(_env("HEALTH_TIMEOUT_S", "1.0")))
     embed_model: str = field(default_factory=lambda: _env("EMBED_MODEL", "text-embedding-3-small"))
     embed_dim: int = field(default_factory=lambda: _env_int("EMBED_DIM", 1536))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "gpt-4o-mini"))
+    # Longest a collected (not streamed) answer may take before the fallback reply is sent.
+    llm_complete_timeout_s: float = field(default_factory=lambda: float(_env("LLM_COMPLETE_TIMEOUT_S", "20")))
     openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
     rerank_model: str = field(default_factory=lambda: _env("RERANK_MODEL", "rerank-v3.5"))
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET", "policylens"))
@@ -70,30 +79,24 @@ class Settings:
     malware_provider: str = field(default_factory=lambda: _env("MALWARE_PROVIDER", "auto"))
     oauth_provider: str = field(default_factory=lambda: _env("OAUTH_PROVIDER", "auto"))
     # Secrets: never logged, never part of repr.
-    openai_api_key: str | None = field(default_factory=lambda: os.getenv("OPENAI_API_KEY") or None, repr=False)
-    llama_cloud_api_key: str | None = field(
-        default_factory=lambda: os.getenv("LLAMA_CLOUD_API_KEY") or None, repr=False
-    )
-    cohere_api_key: str | None = field(default_factory=lambda: os.getenv("COHERE_API_KEY") or None, repr=False)
-    s3_access_key_id: str | None = field(default_factory=lambda: os.getenv("S3_ACCESS_KEY_ID") or None, repr=False)
-    s3_secret_access_key: str | None = field(
-        default_factory=lambda: os.getenv("S3_SECRET_ACCESS_KEY") or None, repr=False
-    )
-    resend_api_key: str | None = field(default_factory=lambda: os.getenv("RESEND_API_KEY") or None, repr=False)
-    cloudmersive_api_key: str | None = field(
-        default_factory=lambda: os.getenv("CLOUDMERSIVE_API_KEY") or None, repr=False
-    )
-    google_client_id: str | None = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID") or None, repr=False)
-    google_client_secret: str | None = field(
-        default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET") or None, repr=False
-    )
-    inngest_signing_key: str | None = field(
-        default_factory=lambda: os.getenv("INNGEST_SIGNING_KEY") or None, repr=False
-    )
-    inngest_event_key: str | None = field(default_factory=lambda: os.getenv("INNGEST_EVENT_KEY") or None, repr=False)
+    openai_api_key: str | None = field(default_factory=lambda: _secret("OPENAI_API_KEY"), repr=False)
+    llama_cloud_api_key: str | None = field(default_factory=lambda: _secret("LLAMA_CLOUD_API_KEY"), repr=False)
+    cohere_api_key: str | None = field(default_factory=lambda: _secret("COHERE_API_KEY"), repr=False)
+    s3_access_key_id: str | None = field(default_factory=lambda: _secret("S3_ACCESS_KEY_ID"), repr=False)
+    s3_secret_access_key: str | None = field(default_factory=lambda: _secret("S3_SECRET_ACCESS_KEY"), repr=False)
+    resend_api_key: str | None = field(default_factory=lambda: _secret("RESEND_API_KEY"), repr=False)
+    cloudmersive_api_key: str | None = field(default_factory=lambda: _secret("CLOUDMERSIVE_API_KEY"), repr=False)
+    google_client_id: str | None = field(default_factory=lambda: _secret("GOOGLE_CLIENT_ID"), repr=False)
+    google_client_secret: str | None = field(default_factory=lambda: _secret("GOOGLE_CLIENT_SECRET"), repr=False)
+    inngest_signing_key: str | None = field(default_factory=lambda: _secret("INNGEST_SIGNING_KEY"), repr=False)
+    inngest_event_key: str | None = field(default_factory=lambda: _secret("INNGEST_EVENT_KEY"), repr=False)
 
     def validate(self) -> None:
         """Fail fast at startup on unsafe or incomplete configuration."""
+        if not self.environment:
+            raise ConfigError(
+                "APP_ENV is not set. Deployments set production or staging; use APP_ENV=development locally."
+            )
         if self.environment not in ENVIRONMENTS:
             raise ConfigError(f"APP_ENV must be one of {', '.join(sorted(ENVIRONMENTS))}, not {self.environment!r}")
         if not self.inngest_dev:

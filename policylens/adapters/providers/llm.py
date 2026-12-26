@@ -16,7 +16,11 @@ from policylens.domain.ports import ChatMessage
 class OpenAICompatibleLLM:
     """Every call streams, so the request-path budget (policy deadline, 2 s) bounds the time until the
     answer starts, not the whole generation. After that each gap between chunks is bounded by the
-    policy timeout and the whole answer by `generation_s`. complete() collects the stream."""
+    policy timeout and a streamed answer by `generation_s`.
+
+    complete() collects the stream, so nobody sees the answer until it ends. Its whole call is capped
+    at `complete_s`, and running out raises UpstreamUnavailable, so the caller can send its fallback.
+    It is used only in background steps (the ask workflow), never inside an HTTP request."""
 
     provider = "openai"
     request_path = True
@@ -29,6 +33,7 @@ class OpenAICompatibleLLM:
         retry: Retry,
         transport: httpx.AsyncBaseTransport | None = None,
         generation_s: float = 60.0,
+        complete_s: float = 20.0,
     ) -> None:
         self._api_key = api_key
         self._model = model
@@ -36,13 +41,19 @@ class OpenAICompatibleLLM:
         self._retry = retry
         self._transport = transport
         self._generation_s = generation_s
+        self._complete_s = complete_s
 
     @property
     def policy(self) -> RetryPolicy:
         return self._retry.policy
 
     async def complete(self, messages: list[ChatMessage], max_tokens: int = 1024, temperature: float = 0.2) -> str:
-        return "".join([piece async for piece in self.stream(messages, max_tokens, temperature)]).strip()
+        try:
+            async with asyncio.timeout(self._complete_s):
+                pieces = [piece async for piece in self.stream(messages, max_tokens, temperature)]
+        except TimeoutError as exc:
+            raise UpstreamUnavailable("llm.complete ran out of time") from exc
+        return "".join(pieces).strip()
 
     async def stream(
         self, messages: list[ChatMessage], max_tokens: int = 1024, temperature: float = 0.2

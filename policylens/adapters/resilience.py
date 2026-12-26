@@ -66,10 +66,19 @@ class Retry:
     def with_policy(self, policy: RetryPolicy) -> "Retry":
         return Retry(policy, self.sleep, self.rng)
 
-    async def call(self, operation: str, attempt: Callable[[], Awaitable[T]]) -> T:
-        """Run `attempt` under the policy. `operation` names the call in logs and errors (no payloads)."""
+    def deadline(self) -> float | None:
+        """When a budget starting now ends (event-loop time). Several calls that make up one operation
+        pass it to `call` as `deadline_at`, so together they stay within one policy deadline."""
+        if self.policy.deadline_s is None:
+            return None
+        return asyncio.get_running_loop().time() + self.policy.deadline_s
+
+    async def call(self, operation: str, attempt: Callable[[], Awaitable[T]], *, deadline_at: float | None = None) -> T:
+        """Run `attempt` under the policy. `operation` names the call in logs and errors (no payloads).
+        `deadline_at` (from `deadline()`) caps this call at a budget shared with other calls."""
         loop = asyncio.get_running_loop()
-        deadline = None if self.policy.deadline_s is None else loop.time() + self.policy.deadline_s
+        own = self.deadline()
+        deadline = min((d for d in (own, deadline_at) if d is not None), default=None)
         last = "unknown error"
         for n in range(self.policy.retries + 1):
             budget = self.policy.timeout_s if deadline is None else min(self.policy.timeout_s, deadline - loop.time())

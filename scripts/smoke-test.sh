@@ -4,7 +4,7 @@
 # SMOKE_SKIP_FRONTEND=1 skips the frontend build (CI builds it in its own job).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-INNGEST_DEV=1 PYTHONPATH=. uv run python scripts/smoke_check.py
+APP_ENV="${APP_ENV:-development}" INNGEST_DEV=1 PYTHONPATH=. uv run python scripts/smoke_check.py
 if [ "${SMOKE_SKIP_FRONTEND:-0}" != "1" ]; then
   (cd frontend && npm run build >/dev/null) && echo "frontend ok: build"
 fi
