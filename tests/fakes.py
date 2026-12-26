@@ -186,6 +186,7 @@ class FakeSessionStore:
         self.keys: dict[uuid.UUID, list[str]] = {}
         self.calls: list[str] = []
         self.created_hashes: list[str] = []
+        self.touched: list[tuple[uuid.UUID, datetime]] = []
 
     async def create(self, token_hash: str, expires_at: datetime) -> AnonymousSession:
         now = expires_at - timedelta(days=7)
@@ -198,6 +199,9 @@ class FakeSessionStore:
     async def find_live(self, token_hash: str, now: datetime) -> AnonymousSession | None:
         found = self.sessions.get(token_hash)
         return found if found and found.expires_at > now and found.user_id in self.users else None
+
+    async def touch(self, session_id: uuid.UUID, now: datetime) -> None:
+        self.touched.append((session_id, now))
 
     async def policy_count(self, user_id: uuid.UUID) -> int:
         return self.policies.get(user_id, 0)

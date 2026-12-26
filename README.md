@@ -220,6 +220,11 @@ Changes to prompts, models, chunking or retrieval are gated by an evaluation sui
 
 ## Privacy and security
 
+- **MVP: no accounts.** Each browser gets an anonymous session in an httpOnly, Secure, SameSite=Lax
+  cookie; only a hash of its token is stored. Every policy, document, chunk and run belongs to a
+  session and every query is scoped to it. Data is deleted 7 days after the session started, or at
+  once with "Delete my data". Uploads, questions and new sessions are rate limited per session and
+  per IP, and a session keeps at most 3 policies. Details: [ADR 0006](docs/decisions/0006-anonymous-sessions-implementation.md).
 - Every user's documents and vectors are isolated, with authorization checked on every request.
 - Encryption in transit and at rest. Personal and health information is redacted from logs and traces.
 - Passwords hashed with argon2id, breached-password checks, rate-limited sign-in, and sessions in httpOnly cookies.

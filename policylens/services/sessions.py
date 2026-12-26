@@ -85,9 +85,12 @@ class SessionService:
         """Keep a live session, or create one (rate limited per IP)."""
         if token:
             try:
-                return StartedSession(session=await self.authenticate(token), token=None)
+                session = await self.authenticate(token)
             except Unauthenticated:
                 pass
+            else:
+                await self._store.touch(session.id, self._clock())
+                return StartedSession(session=session, token=None)
         await self._limits.check_session_start(ip)
         token = new_token()
         session = await self._store.create(hash_token(token), self._clock() + SESSION_TTL)

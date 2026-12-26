@@ -82,6 +82,9 @@ async def test_start_with_a_live_cookie_keeps_the_session_and_returns_no_token()
     assert again.token is None
     assert again.session == first.session
     assert len(store.created_hashes) == 1
+    # Use is recorded but never extends the 7 days.
+    assert store.touched == [(first.session.id, NOW)]
+    assert again.session.expires_at == NOW + SESSION_TTL
 
 
 @pytest.mark.parametrize("cookie", ["", "not-a-session", "x" * 43, "y" * 500])
