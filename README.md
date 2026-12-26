@@ -8,6 +8,12 @@
 
 ---
 
+
+> **Status: building the MVP.** The first version needs no account: anyone can open it, upload a
+> policy, see its summary card, and ask questions with cited answers. Each browser gets a private
+> anonymous session, and files are deleted after 7 days. Accounts, Google sign-in and the v2 features
+> come after the MVP. Progress: [PROGRESS.md](PROGRESS.md).
+
 ## Why PolicyLens
 
 Health insurance policies run to 30–80 pages of legal language. The details that decide what you actually pay (sub-limits, co-pays, room-rent caps, waiting periods, exclusions) are scattered across sections and tables. Most people find out what isn't covered when a claim is rejected.
