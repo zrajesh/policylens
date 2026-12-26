@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import ThemeSwitch from '@/features/theme/ThemeSwitch'
 import Logo from './Logo'
 
-/** Landing, sign-in and onboarding pages: no app navigation, just the brand and the theme toggle. */
+/** Pages outside the app (not found; landing and account pages in v2): the brand and the theme toggle.
+ * No sign-in link in the MVP: there are no accounts (feature 1.0). */
 export default function PublicLayout({ children }: { children?: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col">
@@ -15,9 +16,6 @@ export default function PublicLayout({ children }: { children?: ReactNode }) {
           </Link>
           <div className="flex items-center gap-3">
             <ThemeSwitch />
-            <Link to="/login" className="inline-flex min-h-11 items-center rounded-md px-2 font-medium text-primary underline-offset-4 hover:underline">
-              Sign in
-            </Link>
           </div>
         </div>
       </header>

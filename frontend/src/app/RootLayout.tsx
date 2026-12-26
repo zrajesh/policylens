@@ -1,7 +1,9 @@
 import { Outlet } from '@tanstack/react-router'
+import SessionGate from '@/features/session/SessionGate'
 import useRouteFocus from '@/features/shell/useRouteFocus'
 
-/** Wraps every page: the skip link, and focus moving to the new page's heading after navigation. */
+/** Wraps every page: the skip link, focus moving to the new page's heading after navigation, and the
+ * anonymous session every page needs (no sign-in). */
 export default function RootLayout() {
   useRouteFocus()
   return (
@@ -12,7 +14,9 @@ export default function RootLayout() {
       >
         Skip to content
       </a>
-      <Outlet />
+      <SessionGate>
+        <Outlet />
+      </SessionGate>
     </div>
   )
 }

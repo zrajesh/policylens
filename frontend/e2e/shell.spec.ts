@@ -2,15 +2,9 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 
-// Every route in the information architecture (section 4.3) and the main heading it shows.
+// Every route in the information architecture (section 4.3) and the main heading it shows. In the MVP
+// `/` and the account pages lead to Home (feature 1.0, tested in session.spec.ts).
 const ROUTES: ReadonlyArray<readonly [path: string, heading: string]> = [
-  ['/', 'Understand your health policy'],
-  ['/login', 'Sign in'],
-  ['/signup', 'Create your account'],
-  ['/forgot-password', 'Reset your password'],
-  ['/reset-password', 'Set a new password'],
-  ['/verify-email', 'Verify your email'],
-  ['/onboarding', 'Welcome to PolicyLens'],
   ['/home', 'Home'],
   ['/policies', 'Your policies'],
   ['/policies/sample-policy', 'Policy details'],
@@ -93,9 +87,9 @@ test.describe('keyboard navigation (desktop)', () => {
   test('the user menu opens by keyboard and leads to Settings', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/home')
-    await page.getByRole('button', { name: 'Account' }).focus()
+    await page.getByRole('button', { name: 'Me', exact: true }).focus()
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('button', { name: 'Account' })).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('button', { name: 'Me', exact: true })).toHaveAttribute('aria-expanded', 'true')
     await page.keyboard.press('Tab')
     await expect(page.getByRole('link', { name: 'Settings' })).toBeFocused()
     await page.keyboard.press('Enter')
@@ -143,18 +137,6 @@ test.describe('keyboard navigation (desktop)', () => {
     await page.keyboard.press('Enter')
     await expect(palette).toBeHidden()
     await expect(search).toBeFocused()
-  })
-
-  test('links from the public pages lead into the auth routes by keyboard', async ({ page }) => {
-    await page.goto('/')
-    await page.getByRole('link', { name: 'Sign in' }).first().focus()
-    await page.keyboard.press('Enter')
-    await expect(mainHeading(page)).toHaveText('Sign in')
-    await expect(mainHeading(page)).toBeFocused()
-    await page.getByRole('link', { name: 'Forgot password?' }).focus()
-    await page.keyboard.press('Enter')
-    await expect(mainHeading(page)).toHaveText('Reset your password')
-    await expect(mainHeading(page)).toBeFocused()
   })
 
   test('the first page load does not move focus away from the skip link', async ({ page }) => {
@@ -284,7 +266,7 @@ test.describe('layout at each breakpoint (section 4.1)', () => {
     const sidebar = page.getByRole('complementary', { name: 'Sidebar' })
     await expect(sidebar.getByRole('link', { name: 'PolicyLens home' })).toBeVisible()
     await expect(sidebar.getByRole('heading', { name: 'Recent conversations' })).toBeVisible()
-    await expect(sidebar.getByRole('button', { name: 'Account' })).toBeVisible()
+    await expect(sidebar.getByRole('button', { name: 'Me', exact: true })).toBeVisible()
   })
 })
 

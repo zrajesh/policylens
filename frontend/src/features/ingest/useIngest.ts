@@ -1,5 +1,6 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { SESSION_KEY } from '@/features/session/api'
 import { isDone, runQuery, type RunRequest } from '@/lib/runs'
 import { uploadPdf, type IngestOutput } from './api'
 
@@ -10,6 +11,7 @@ export type IngestState =
   | { kind: 'error'; error: unknown }
 
 export default function useIngest() {
+  const queryClient = useQueryClient()
   const [run, setRun] = useState<RunRequest | null>(null)
   const {
     mutate,
@@ -17,7 +19,11 @@ export default function useIngest() {
     error: uploadError,
   } = useMutation({
     mutationFn: uploadPdf,
-    onSuccess: ({ event_id: eventId }) => setRun({ eventId, startedAt: Date.now() }),
+    onSuccess: ({ event_id: eventId }) => {
+      setRun({ eventId, startedAt: Date.now() })
+      // The session's policy count changed.
+      void queryClient.invalidateQueries({ queryKey: SESSION_KEY })
+    },
   })
   const { data: status, error: runError } = useQuery(runQuery(run))
 

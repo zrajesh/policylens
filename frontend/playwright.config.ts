@@ -10,6 +10,7 @@ const API_URL = `http://127.0.0.1:${API_PORT}`
 
 const apiEnv: Record<string, string> = {
   APP_ENV: 'test',
+  LOG_LEVEL: 'WARNING',
   INNGEST_DEV: '1',
   // Nothing reaches an Inngest server: jobs run inside the API process.
   INNGEST_BASE_URL: 'http://127.0.0.1:9',

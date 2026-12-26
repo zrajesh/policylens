@@ -3,6 +3,7 @@ import { request } from './api'
 
 export type RunStatus = { status: string; output?: unknown }
 export type EventAccepted = { event_id: string }
+export type UploadAccepted = EventAccepted & { policy_id: string; document_id: string }
 export type RunRequest = { eventId: string; startedAt: number }
 
 const DONE = new Set(['Completed', 'Succeeded'])

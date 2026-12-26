@@ -1,4 +1,6 @@
 // HTTP client for /api/v1. Every failure becomes an ApiError carrying the server's message and request id.
+// The session lives in an httpOnly cookie the browser sends by itself (same origin); script never sees it.
+// Every request carries X-Requested-With, which the API requires on unsafe methods (CSRF defence).
 
 export class ApiError extends Error {
   readonly status: number
@@ -26,15 +28,21 @@ async function readError(res: Response): Promise<ApiError> {
   return new ApiError(message, status, code, requestId ?? headers.get('X-Request-ID'))
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export const REQUESTED_WITH = 'policylens'
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const { headers: given, ...rest } = init
+  const headers = new Headers(given)
+  headers.set('X-Requested-With', REQUESTED_WITH)
   let res: Response
   try {
-    res = await fetch(path, init)
+    res = await fetch(path, { ...rest, headers, credentials: 'same-origin' })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
     throw new ApiError(NETWORK_MESSAGE, 0, 'network_error', null)
   }
   if (!res.ok) throw await readError(res)
+  if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }
 

@@ -6,7 +6,7 @@ import { useRef, useState } from 'react'
 const ITEM =
   'flex min-h-11 items-center rounded-sm px-3 text-small font-medium text-text hover:bg-primary-soft'
 
-/** Account menu at the bottom of the sidebar. Sign out joins it with the auth screens (1.6). */
+/** The Me menu at the bottom of the sidebar: settings and privacy. No accounts in the MVP (1.0). */
 export default function UserMenu({ expanded }: { expanded: boolean }) {
   const [open, setOpen] = useState(false)
   const followedLink = useRef(false)
@@ -15,7 +15,7 @@ export default function UserMenu({ expanded }: { expanded: boolean }) {
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-small font-medium text-muted hover:bg-primary-soft hover:text-text">
         <CircleUser size={20} aria-hidden="true" className="shrink-0" />
-        <span className={expanded ? 'truncate' : 'sr-only'}>Account</span>
+        <span className={expanded ? 'truncate' : 'sr-only'}>Me</span>
       </Popover.Trigger>
       {/* Not portalled, and focus stays on the trigger, so Tab moves straight into the menu. */}
       <Popover.Content
@@ -30,7 +30,7 @@ export default function UserMenu({ expanded }: { expanded: boolean }) {
         onOpenAutoFocus={(event) => event.preventDefault()}
         className="z-50 w-56 rounded-lg border border-border bg-surface-raised p-1 shadow-elev-2"
       >
-        <nav aria-label="Account">
+        <nav aria-label="Me">
           <Popover.Close asChild>
             <Link onClick={() => (followedLink.current = true)} to="/settings" className={ITEM}>
               Settings

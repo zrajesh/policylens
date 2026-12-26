@@ -37,3 +37,25 @@ it('errorMessage falls back for non-errors', () => {
   expect(errorMessage('x')).toBe('Something went wrong.')
   expect(errorMessage(new Error('boom'))).toBe('boom')
 })
+
+describe('request and the session cookie', () => {
+  it('always sends X-Requested-With and same-origin credentials, keeping caller headers', async () => {
+    let seen: Request | null = null
+    server.use(
+      http.post('/api/v1/thing', ({ request: incoming }) => {
+        seen = incoming
+        return HttpResponse.json({ ok: true })
+      }),
+    )
+    await request('/api/v1/thing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    const sent = seen as Request | null
+    expect(sent?.headers.get('X-Requested-With')).toBe('policylens')
+    expect(sent?.headers.get('Content-Type')).toBe('application/json')
+    expect(sent?.credentials).toBe('same-origin')
+  })
+
+  it('returns nothing for 204 No Content', async () => {
+    server.use(http.delete('/api/v1/thing', () => new HttpResponse(null, { status: 204 })))
+    await expect(request('/api/v1/thing', { method: 'DELETE' })).resolves.toBeUndefined()
+  })
+})

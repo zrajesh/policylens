@@ -1,7 +1,9 @@
-import { createRootRouteWithContext, createRoute, createRouter } from '@tanstack/react-router'
+import { createRootRouteWithContext, createRoute, createRouter, redirect } from '@tanstack/react-router'
 import type { QueryClient } from '@tanstack/react-query'
 import AskPanel from '@/features/ask/AskPanel'
 import UploadPanel from '@/features/ingest/UploadPanel'
+import PrivacyNotice from '@/features/session/PrivacyNotice'
+import YourData from '@/features/session/YourData'
 import AppShell from '@/features/shell/AppShell'
 import NotFoundPage from '@/features/shell/NotFoundPage'
 import Page from '@/features/shell/Page'
@@ -12,6 +14,13 @@ import RootLayout from './RootLayout'
 
 // Routes from docs/UI_DESIGN.md section 4.3. Screens not built yet show their heading and purpose;
 // each screen's feature replaces its placeholder.
+//
+// MVP (feature 1.0, docs/decisions/0006): there are no accounts. `/` and the account pages (sign-in,
+// sign-up, password reset, email verification, onboarding) lead straight to Home. Their definitions
+// stay so v2 can restore them by removing `toHome`.
+const toHome = () => {
+  throw redirect({ to: '/home', replace: true })
+}
 
 type RouterContext = { queryClient: QueryClient }
 
@@ -27,6 +36,7 @@ const publicRoutes = [
   createRoute({
     getParentRoute: () => publicLayout,
     path: '/',
+    beforeLoad: toHome,
     component: () => (
       <Page title="Understand your health policy" description="Add your policy PDF and ask anything about it. Every answer shows the clause it comes from.">
         <p className="flex flex-wrap gap-x-6">
@@ -39,6 +49,7 @@ const publicRoutes = [
   createRoute({
     getParentRoute: () => publicLayout,
     path: '/login',
+    beforeLoad: toHome,
     component: () => (
       <Page title="Sign in" description="Sign in with your email and password, or continue with Google.">
         <p className="flex flex-wrap gap-x-6">
@@ -51,6 +62,7 @@ const publicRoutes = [
   createRoute({
     getParentRoute: () => publicLayout,
     path: '/signup',
+    beforeLoad: toHome,
     component: () => (
       <Page title="Create your account" description="Create an account to keep your policies and answers in one place.">
         <p>
@@ -62,6 +74,7 @@ const publicRoutes = [
   createRoute({
     getParentRoute: () => publicLayout,
     path: '/forgot-password',
+    beforeLoad: toHome,
     component: () => (
       <Page title="Reset your password" description="We'll email you a link to set a new password.">
         <p>
@@ -73,16 +86,19 @@ const publicRoutes = [
   createRoute({
     getParentRoute: () => publicLayout,
     path: '/reset-password',
+    beforeLoad: toHome,
     component: () => <Page title="Set a new password" description="Open this page from the link in your reset email." />,
   }),
   createRoute({
     getParentRoute: () => publicLayout,
     path: '/verify-email',
+    beforeLoad: toHome,
     component: () => <Page title="Verify your email" description="Open the link we emailed you to confirm your address." />,
   }),
   createRoute({
     getParentRoute: () => publicLayout,
     path: '/onboarding',
+    beforeLoad: toHome,
     component: () => (
       <Page title="Welcome to PolicyLens" description="Give your consent, add your first policy, and see its summary.">
         <p>
@@ -93,7 +109,7 @@ const publicRoutes = [
   }),
 ]
 
-// Signed-in pages inside the app shell.
+// App pages inside the app shell; an anonymous session is all they need.
 const appLayout = createRoute({ getParentRoute: () => rootRoute, id: 'app', component: AppShell })
 
 const appRoutes = [
@@ -106,6 +122,7 @@ const appRoutes = [
           <TextLink to="/policies">Add a policy</TextLink>
           <TextLink to="/ask">Ask a question</TextLink>
         </p>
+        <PrivacyNotice />
       </Page>
     ),
   }),
@@ -170,13 +187,21 @@ const appRoutes = [
     getParentRoute: () => appLayout,
     path: '/privacy',
     component: () => (
-      <Page title="Privacy center" description="See what we keep, download your data, change how long we keep it, or delete everything." />
+      <Page title="Privacy center" description="See what we keep, how long we keep it, and delete everything.">
+        <PrivacyNotice />
+        <YourData />
+      </Page>
     ),
   }),
   createRoute({
     getParentRoute: () => appLayout,
     path: '/settings',
-    component: () => <Page title="Settings" description="Profile, language, theme and notifications." />,
+    component: () => (
+      <Page title="Settings" description="Theme, language and your data.">
+        <PrivacyNotice />
+        <YourData />
+      </Page>
+    ),
   }),
   createRoute({
     getParentRoute: () => appLayout,

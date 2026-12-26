@@ -9,8 +9,20 @@ export const sampleAnswer = {
   num_contexts: 3,
 }
 
+export const sampleSession = {
+  expires_at: '2027-01-02T10:00:00+00:00',
+  retention_days: 7,
+  policy_count: 0,
+  policy_limit: 3,
+}
+
 export const handlers = [
-  http.post('/api/v1/upload', () => HttpResponse.json({ event_id: EVENT_ID }, { status: 202 })),
+  http.post('/api/v1/session', () => HttpResponse.json(sampleSession, { status: 201 })),
+  http.get('/api/v1/session', () => HttpResponse.json(sampleSession)),
+  http.delete('/api/v1/session', () => new HttpResponse(null, { status: 204 })),
+  http.post('/api/v1/upload', () =>
+    HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 }),
+  ),
   http.post('/api/v1/query', () => HttpResponse.json({ event_id: EVENT_ID }, { status: 202 })),
   http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: sampleAnswer })),
 ]
