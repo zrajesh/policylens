@@ -3,7 +3,7 @@ import { ApiError, errorMessage } from '@/lib/api'
 import useIngest from './useIngest'
 
 // Refusals a retry can't fix: the server's message says what to do instead.
-const FINAL_CODES = new Set(['policy_limit_reached', 'duplicate_document'])
+const FINAL_CODES = new Set(['policy_limit_reached', 'duplicate_document', 'not_a_pdf', 'file_too_large'])
 
 function canRetry(error: unknown): boolean {
   return !(error instanceof ApiError && FINAL_CODES.has(error.code))

@@ -37,6 +37,8 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': process.env.API_URL || 'http://localhost:8000',
+      // The storage simulator (local only) that stands in for R2 on direct uploads.
+      '/_sim': process.env.API_URL || 'http://localhost:8000',
     },
   },
   test: {

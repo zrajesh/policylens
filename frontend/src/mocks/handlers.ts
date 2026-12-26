@@ -16,11 +16,38 @@ export const sampleSession = {
   policy_limit: 3,
 }
 
+export const samplePolicy = {
+  id: 'policy-1',
+  name: 'sample-policy',
+  status: 'processing',
+  insurer: null,
+  plan_name: null,
+  created_at: '2026-12-26T10:00:00+00:00',
+  updated_at: '2026-12-26T10:00:00+00:00',
+}
+
+export const sampleTicket = {
+  document_id: 'document-1',
+  policy_id: 'policy-1',
+  status: 'awaiting_upload',
+  upload: {
+    url: '/_sim/storage/documents/abc.pdf?method=PUT&expires=1798000000&sig=test',
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/pdf' },
+    expires_at: '2026-12-26T10:10:00+00:00',
+  },
+}
+
 export const handlers = [
   http.post('/api/v1/session', () => HttpResponse.json(sampleSession, { status: 201 })),
   http.get('/api/v1/session', () => HttpResponse.json(sampleSession)),
   http.delete('/api/v1/session', () => new HttpResponse(null, { status: 204 })),
-  http.post('/api/v1/upload', () =>
+  // Direct upload (1.9): add a policy, declare the file, PUT it to storage, complete.
+  http.post('/api/v1/policies', () => HttpResponse.json(samplePolicy, { status: 201 })),
+  http.delete('/api/v1/policies/:id', () => new HttpResponse(null, { status: 204 })),
+  http.post('/api/v1/policies/:id/documents', () => HttpResponse.json(sampleTicket, { status: 201 })),
+  http.put('/_sim/storage/*', () => new HttpResponse(null, { status: 200 })),
+  http.post('/api/v1/documents/:id/complete', () =>
     HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 }),
   ),
   http.post('/api/v1/query', () => HttpResponse.json({ event_id: EVENT_ID }, { status: 202 })),

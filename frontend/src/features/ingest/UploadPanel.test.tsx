@@ -2,9 +2,10 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
-import { EVENT_ID, errorEnvelope } from '@/mocks/handlers'
+import { EVENT_ID, errorEnvelope, sampleTicket } from '@/mocks/handlers'
 import { server } from '@/mocks/server'
 import { renderWithQuery } from '@/test/render'
+import { sha256Hex } from './api'
 import UploadPanel from './UploadPanel'
 
 const pdf = () => new File(['%PDF-1.7 synthetic'], 'sample-policy.pdf', { type: 'application/pdf' })
@@ -21,7 +22,7 @@ async function uploadFile() {
 describe('UploadPanel', () => {
   it('shows progress while the policy is read', async () => {
     server.use(
-      http.post('/api/v1/upload', async () => {
+      http.post('/api/v1/documents/:id/complete', async () => {
         await delay('infinite')
         return HttpResponse.json({})
       }),
@@ -46,13 +47,15 @@ describe('UploadPanel', () => {
   it('shows the server error and Retry uploads again', async () => {
     let fail = true
     server.use(
-      http.post('/api/v1/upload', () =>
-        fail ? errorEnvelope(400, 'bad_request', 'File is not a valid PDF') : HttpResponse.json({ event_id: EVENT_ID }),
+      http.post('/api/v1/documents/:id/complete', () =>
+        fail
+          ? errorEnvelope(422, 'hash_mismatch', "The file changed on the way: its checksum doesn't match the file you chose. Upload it again.")
+          : HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 }),
       ),
       http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 4 } })),
     )
     const user = await uploadFile()
-    expect(await screen.findByRole('alert')).toHaveTextContent('File is not a valid PDF')
+    expect(await screen.findByRole('alert')).toHaveTextContent('checksum')
     fail = false
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 4 sections')
@@ -60,7 +63,7 @@ describe('UploadPanel', () => {
   })
 
   it('explains a network failure (offline)', async () => {
-    server.use(http.post('/api/v1/upload', () => HttpResponse.error()))
+    server.use(http.post('/api/v1/policies', () => HttpResponse.error()))
     await uploadFile()
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t reach PolicyLens/)
   })
@@ -83,8 +86,10 @@ describe('UploadPanel refusals that a retry cannot fix', () => {
   it.each([
     ['policy_limit_reached', 'You can keep up to 3 policies at a time. To add another, delete your data in the Privacy center and start again.'],
     ['duplicate_document', "You've already added this file."],
+    ['not_a_pdf', 'Only PDF files can be added. Choose the policy document as a PDF.'],
+    ['file_too_large', 'This file is 30 MB. Files can be up to 25 MB.'],
   ])('shows what to do instead of Retry for %s', async (code, message) => {
-    server.use(http.post('/api/v1/upload', () => errorEnvelope(409, code, message)))
+    server.use(http.post('/api/v1/policies/:id/documents', () => errorEnvelope(code === 'file_too_large' ? 413 : code === 'not_a_pdf' ? 422 : 409, code, message)))
     await uploadFile()
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(message)
@@ -92,9 +97,105 @@ describe('UploadPanel refusals that a retry cannot fix', () => {
   })
 
   it('keeps Retry for an ended session, which a retry does fix', async () => {
-    server.use(http.post('/api/v1/upload', () => errorEnvelope(401, 'unauthenticated', 'Your session has ended. Try again to start a new one.')))
+    server.use(http.post('/api/v1/policies', () => errorEnvelope(401, 'unauthenticated', 'Your session has ended. Try again to start a new one.')))
     await uploadFile()
     expect(await screen.findByRole('alert')).toHaveTextContent('Try again')
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})
+
+describe('UploadPanel direct upload', () => {
+  it('declares the file with its SHA-256, PUTs it to storage with only the signed headers, then completes', async () => {
+    const seen: string[] = []
+    let declared: Record<string, unknown> = {}
+    let put: { headers: Headers; body: string } | null = null
+    server.use(
+      http.post('/api/v1/policies', async ({ request }) => {
+        seen.push(`create:${((await request.json()) as { name: string }).name}`)
+        return HttpResponse.json({ id: 'policy-1' }, { status: 201 })
+      }),
+      http.post('/api/v1/policies/:id/documents', async ({ request, params }) => {
+        seen.push(`declare:${String(params.id)}`)
+        declared = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json(sampleTicket, { status: 201 })
+      }),
+      http.put('/_sim/storage/*', async ({ request }) => {
+        seen.push('put')
+        put = { headers: request.headers, body: await request.text() }
+        return new HttpResponse(null, { status: 200 })
+      }),
+      http.post('/api/v1/documents/:id/complete', ({ params }) => {
+        seen.push(`complete:${String(params.id)}`)
+        return HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 })
+      }),
+    )
+    await uploadFile()
+    expect(await screen.findByText(/sections from/)).toBeInTheDocument()
+    expect(seen).toEqual(['create:sample-policy', 'declare:policy-1', 'put', 'complete:document-1'])
+    expect(declared).toEqual({
+      filename: 'sample-policy.pdf',
+      size_bytes: 18,
+      sha256: await sha256Hex(pdf()),
+      content_type: 'application/pdf',
+    })
+    expect(put!.body).toBe('%PDF-1.7 synthetic')
+    expect(put!.headers.get('content-type')).toBe('application/pdf')
+    expect(put!.headers.get('x-requested-with')).toBeNull()
+  })
+
+  it('computes the standard SHA-256 hex digest', async () => {
+    expect(await sha256Hex(new Blob(['abc']))).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  })
+
+  it('explains a failed PUT to storage, removes the empty policy, and Retry starts again', async () => {
+    let failPut = true
+    const deleted: string[] = []
+    server.use(
+      http.put('/_sim/storage/*', () => (failPut ? HttpResponse.error() : new HttpResponse(null, { status: 200 }))),
+      http.delete('/api/v1/policies/:id', ({ params }) => {
+        deleted.push(String(params.id))
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 3 } })),
+    )
+    const user = await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't upload the file")
+    expect(deleted).toEqual(['policy-1'])
+    failPut = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 3 sections')
+  })
+
+  it('removes the policy it added when the file is refused as a duplicate', async () => {
+    const deleted: string[] = []
+    server.use(
+      http.post('/api/v1/documents/:id/complete', () => errorEnvelope(409, 'duplicate_document', "You've already added this file.")),
+      http.delete('/api/v1/policies/:id', ({ params }) => {
+        deleted.push(String(params.id))
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent("You've already added this file.")
+    expect(deleted).toEqual(['policy-1'])
+  })
+
+  it('sends one upload however often Read policy is pressed', async () => {
+    let created = 0
+    server.use(
+      http.post('/api/v1/policies', async () => {
+        created += 1
+        await delay(50)
+        return HttpResponse.json({ id: 'policy-1' }, { status: 201 })
+      }),
+    )
+    const user = userEvent.setup()
+    renderWithQuery(<UploadPanel />)
+    await user.upload(screen.getByLabelText('Policy PDF'), pdf())
+    const button = screen.getByRole('button', { name: 'Read policy' })
+    await user.click(button)
+    await user.click(button)
+    expect(await screen.findByText(/sections from/)).toBeInTheDocument()
+    expect(created).toBe(1)
   })
 })

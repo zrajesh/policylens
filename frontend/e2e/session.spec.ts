@@ -6,6 +6,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { syntheticPdf } from './pdf'
+import { uploadPolicy } from './upload'
 
 const CSRF = { 'X-Requested-With': 'policylens' }
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
@@ -95,10 +96,7 @@ test('Delete my data removes everything and starts a fresh session', async ({ pa
   await page.goto('/privacy')
   await expect(mainHeading(page)).toHaveText('Privacy center')
   const before = await sessionToken(context)
-  const uploaded = await page.request.post('/api/v1/upload', {
-    headers: CSRF,
-    multipart: { file: { name: 'policy.pdf', mimeType: 'application/pdf', buffer: syntheticPdf('Room rent is capped at 1 percent.') } },
-  })
+  const uploaded = await uploadPolicy(page.request, 'policy.pdf', syntheticPdf('Room rent is capped at 1 percent.'))
   expect(uploaded.status()).toBe(202)
 
   await page.getByRole('button', { name: 'Delete my data' }).click()
@@ -123,12 +121,7 @@ test('Delete my data removes everything and starts a fresh session', async ({ pa
 test("a second browser can't see the first one's data", async ({ page, context, browser }) => {
   await page.goto('/home')
   await sessionToken(context)
-  const uploaded = await page.request.post('/api/v1/upload', {
-    headers: CSRF,
-    multipart: {
-      file: { name: 'policy.pdf', mimeType: 'application/pdf', buffer: syntheticPdf('Cataract surgery is covered up to 40000 rupees.') },
-    },
-  })
+  const uploaded = await uploadPolicy(page.request, 'policy.pdf', syntheticPdf('Cataract surgery is covered up to 40000 rupees.'))
   expect(uploaded.status()).toBe(202)
   const { event_id: eventId } = (await uploaded.json()) as { event_id: string }
   expect((await page.request.get(`/api/v1/runs/${eventId}`)).status()).toBe(200)

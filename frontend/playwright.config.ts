@@ -20,7 +20,6 @@ const apiEnv: Record<string, string> = {
   QDRANT_COLLECTION: process.env.E2E_QDRANT_COLLECTION ?? 'policylens_e2e',
   // Its own Redis database, so e2e sessions never count against a development server's per-IP limits.
   REDIS_URL: process.env.E2E_REDIS_URL ?? 'redis://localhost:6379/2',
-  UPLOAD_DIR: '.local/e2e/uploads',
   SIM_DIR: '.local/e2e/sim',
   // Every test is a new browser from the same address, so the per-IP limits are lifted here.
   RATE_SESSIONS_PER_IP: '100000',
