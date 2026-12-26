@@ -11,9 +11,17 @@ Every action is pinned to a commit SHA. `tests/test_acceptance_0_6.py` keeps tha
 
 ## 2. A deliberately failing test makes CI red (shown once, then reverted)
 
-Pending.
+- 7f3d428 added `tests/test_ci_red_demo.py` (`assert 1 + 1 == 3`). CI went red: the backend job
+  failed at its Tests step, every other job passed:
+  https://github.com/zrajesh/policylens/actions/runs/51966329451
+- 4f372e7 removed it again, and CI was green: https://github.com/zrajesh/policylens/actions/runs/51966375339
 
 ## 3. Bundle budget over the limit fails CI
 
-Pending. `frontend/scripts/__tests__/check-bundle-budget.test.ts` also shows the check failing over
+- 52c7975 lowered the app route budget from 170 KB to 10 KB, so the 162 KB initial route was over
+  it. CI went red: the frontend job failed at its "Build and bundle budget" step ("Bundle budget
+  exceeded"), every other job passed: https://github.com/zrajesh/policylens/actions/runs/51966442782
+- 8fb47c6 restored 170 KB, and CI was green: https://github.com/zrajesh/policylens/actions/runs/51966495073
+
+`frontend/scripts/__tests__/check-bundle-budget.test.ts` also shows the check failing over
 its limit on every run.
