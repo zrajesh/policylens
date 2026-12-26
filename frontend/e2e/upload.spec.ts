@@ -165,6 +165,6 @@ test('after a lost complete response, choosing a different file never touches th
   await expect(page.getByText(/(Added|sections from) second\.pdf/)).toBeVisible({ timeout: 30_000 })
 
   const listed = await page.request.get('/api/v1/policies')
-  const names = ((await listed.json()) as { items: { name: string }[] }).items.map(({ name }) => name).sort()
+  const names = ((await listed.json()) as { items: { name: string }[] }).items.map(({ name }) => name).toSorted()
   expect(names).toEqual(['first', 'second'])
 })
