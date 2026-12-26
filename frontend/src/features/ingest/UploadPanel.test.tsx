@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { EVENT_ID, errorEnvelope, sampleTicket } from '@/mocks/handlers'
 import { server } from '@/mocks/server'
 import { renderWithQuery } from '@/test/render'
-import { sha256Hex } from './api'
+import { timeouts } from '@/lib/api'
+import { sha256Hex, uploadTimeouts } from './api'
 import UploadPanel from './UploadPanel'
 
 const pdf = () => new File(['%PDF-1.7 synthetic'], 'sample-policy.pdf', { type: 'application/pdf' })
@@ -365,5 +366,85 @@ describe('UploadPanel when cleaning up fails too', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText(/sections from/)).toBeInTheDocument()
     expect(created).toBe(2)
+  })
+})
+
+describe('UploadPanel when the upload stalls', () => {
+  it('ends a PUT that never answers in an error with a working Retry', async () => {
+    const saved = uploadTimeouts.putMs
+    uploadTimeouts.putMs = 60
+    let stall = true
+    server.use(
+      http.put('/_sim/storage/*', async () => {
+        if (stall) await delay('infinite')
+        return new HttpResponse(null, { status: 200 })
+      }),
+      http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 5 } })),
+    )
+    try {
+      const user = await uploadFile()
+      expect(await screen.findByRole('alert')).toHaveTextContent('stopped making progress')
+      expect(screen.getByRole('button', { name: 'Read policy' })).toBeEnabled()
+      stall = false
+      await user.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 5 sections')
+    } finally {
+      uploadTimeouts.putMs = saved
+    }
+  })
+
+  it('can be cancelled, and Retry carries on without adding another policy', async () => {
+    let stall = true
+    let created = 0
+    const deleted: string[] = []
+    server.use(
+      http.post('/api/v1/policies', () => {
+        created += 1
+        return HttpResponse.json({ id: 'policy-1' }, { status: 201 })
+      }),
+      http.delete('/api/v1/policies/:id', ({ params }) => {
+        deleted.push(String(params.id))
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.put('/_sim/storage/*', async () => {
+        if (stall) await delay('infinite')
+        return new HttpResponse(null, { status: 200 })
+      }),
+      http.post('/api/v1/documents/:id/complete', () =>
+        stall ? errorEnvelope(409, 'upload_missing', "We haven't received the file yet.") : HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 }),
+      ),
+      http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 2 } })),
+    )
+    const user = await uploadFile()
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Upload cancelled')
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+    expect(deleted).toEqual([])
+    stall = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 2 sections')
+    expect(created).toBe(1)
+  })
+
+  it('ends an API call that never answers in an error with a working Retry', async () => {
+    const saved = timeouts.requestMs
+    timeouts.requestMs = 60
+    let stall = true
+    server.use(
+      http.post('/api/v1/documents/:id/complete', async () => {
+        if (stall) await delay('infinite')
+        return HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 })
+      }),
+      http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 7 } })),
+    )
+    try {
+      const user = await uploadFile()
+      expect(await screen.findByRole('alert')).toHaveTextContent('took too long')
+      stall = false
+      await user.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 7 sections')
+    } finally {
+      timeouts.requestMs = saved
+    }
   })
 })

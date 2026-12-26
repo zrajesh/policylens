@@ -11,7 +11,7 @@ function canRetry(error: unknown): boolean {
 
 export default function UploadPanel() {
   const [file, setFile] = useState<File | null>(null)
-  const { state, start } = useIngest()
+  const { state, start, cancel, cancellable } = useIngest()
   const busy = state.kind === 'working'
 
   function handleSubmit(event?: FormEvent) {
@@ -47,6 +47,11 @@ export default function UploadPanel() {
         >
           {busy ? 'Reading…' : 'Read policy'}
         </button>
+        {cancellable ? (
+          <button type="button" onClick={cancel} className="min-h-11 rounded-md border border-border px-4 font-medium text-text">
+            Cancel
+          </button>
+        ) : null}
       </form>
       <output aria-live="polite" className="mt-3 block text-small">
         {busy && <p className="text-muted">Uploading and reading your policy…</p>}

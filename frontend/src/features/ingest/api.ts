@@ -1,4 +1,4 @@
-import { ApiError, request } from '@/lib/api'
+import { ApiError, deadline, request } from '@/lib/api'
 import type { UploadAccepted } from '@/lib/runs'
 
 export type IngestOutput = { ingested?: number }
@@ -21,6 +21,11 @@ export function noLeftover(): Leftover {
 
 const NAME_MAX = 120
 const PUT_FAILED = "We couldn't upload the file. Check your connection and try again."
+const PUT_TIMED_OUT = 'The upload stopped making progress. Check your connection and try again.'
+export const CANCELLED = 'Upload cancelled. Choose Retry to carry on, or pick another file.'
+
+// A PUT of up to 25 MB on a slow connection still finishes well inside this. Tests shorten it.
+export const uploadTimeouts = { putMs: 180_000 }
 const json = { 'Content-Type': 'application/json' }
 
 export async function sha256Hex(file: Blob): Promise<string> {
@@ -45,13 +50,18 @@ function refused(err: unknown): err is ApiError {
 }
 
 // The file goes straight to storage on the signed link: no cookie, no API headers, only the signed ones.
-async function putToStorage(ticket: UploadTicket, file: File): Promise<void> {
+async function putToStorage(ticket: UploadTicket, file: File, signal?: AbortSignal): Promise<void> {
   const { url, method, headers } = ticket.upload
+  const limit = deadline(uploadTimeouts.putMs, signal)
   let res: Response
   try {
-    res = await fetch(url, { method, headers, body: file, credentials: 'omit' })
+    res = await fetch(url, { method, headers, body: file, credentials: 'omit', signal: limit.signal })
   } catch {
+    if (limit.timedOut()) throw new ApiError(PUT_TIMED_OUT, 0, 'timeout', null)
+    if (signal?.aborted) throw new ApiError(CANCELLED, 0, 'cancelled', null)
     throw new ApiError(PUT_FAILED, 0, 'network_error', null)
+  } finally {
+    limit.clear()
   }
   if (!res.ok) throw new ApiError(PUT_FAILED, 0, 'upload_failed', null)
 }
@@ -62,14 +72,14 @@ function complete(ticket: UploadTicket): Promise<UploadAccepted> {
 
 // Complete an upload an earlier attempt declared. Complete is idempotent, so a kept file is simply
 // confirmed; a file that never arrived is sent again. Null when that upload can't be finished.
-async function resume(ticket: UploadTicket, file: File): Promise<UploadAccepted | null> {
+async function resume(ticket: UploadTicket, file: File, signal?: AbortSignal): Promise<UploadAccepted | null> {
   try {
     return await complete(ticket)
   } catch (err) {
     if (!refused(err)) throw err
     if (err.code !== 'upload_missing' || Date.parse(ticket.upload.expires_at) <= Date.now()) return null
   }
-  await putToStorage(ticket, file)
+  await putToStorage(ticket, file, signal)
   return complete(ticket)
 }
 
@@ -105,10 +115,12 @@ async function undo(policy: Policy, err: unknown, leftover: Leftover): Promise<v
 // Direct upload (1.9): add a policy, declare the file, PUT it to storage, then ask the API to check it.
 // A refused upload removes the policy it was added to, so it never uses one of the session's slots. An
 // attempt whose outcome is unknown undoes nothing: the next attempt resumes it (see Leftover).
-export async function uploadPdf(file: File, leftover: Leftover = noLeftover()): Promise<UploadAccepted> {
+// Cancelling (`signal`) stops the PUT, the slow part; the outcome is then unknown, so it is resumed like
+// a dropped connection.
+export async function uploadPdf(file: File, leftover: Leftover = noLeftover(), signal?: AbortSignal): Promise<UploadAccepted> {
   const sha256 = await sha256Hex(file)
   if (leftover.ticket && leftover.sha256 === sha256) {
-    const resumed = await resume(leftover.ticket, file)
+    const resumed = await resume(leftover.ticket, file, signal)
     if (resumed) {
       Object.assign(leftover, noLeftover())
       return resumed
@@ -129,7 +141,7 @@ export async function uploadPdf(file: File, leftover: Leftover = noLeftover()): 
       body: JSON.stringify({ filename: file.name, size_bytes: file.size, sha256, content_type: contentType(file) }),
     })
     Object.assign(leftover, { ticket, sha256 })
-    await putToStorage(ticket, file)
+    await putToStorage(ticket, file, signal)
     const accepted = await complete(ticket)
     Object.assign(leftover, noLeftover())
     return accepted

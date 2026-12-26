@@ -168,3 +168,25 @@ test('after a lost complete response, choosing a different file never touches th
   const names = ((await listed.json()) as { items: { name: string }[] }).items.map(({ name }) => name).toSorted()
   expect(names).toEqual(['first', 'second'])
 })
+
+test('an upload in progress can be cancelled, and Retry carries on without another policy', async ({ page }) => {
+  let hold = true
+  await page.route('**/_sim/storage/**', async (route) => {
+    if (hold) return // never answers until cancelled
+    return route.continue()
+  })
+  await page.goto('/policies')
+  await page.getByLabel('Policy PDF', { exact: true }).setInputFiles({
+    name: 'slow.pdf',
+    mimeType: 'application/pdf',
+    buffer: unique('Maternity cover after 24 months.'),
+  })
+  await page.getByRole('button', { name: 'Read policy' }).click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('alert')).toContainText('Upload cancelled')
+  hold = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByText(/(Added|sections from) slow\.pdf/)).toBeVisible({ timeout: 30_000 })
+  const listed = await page.request.get('/api/v1/policies')
+  expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(1)
+})

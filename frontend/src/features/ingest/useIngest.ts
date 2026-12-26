@@ -17,12 +17,19 @@ export default function useIngest() {
   // A resumed upload the server had already kept: it is being read, but there is no run to follow.
   const [added, setAdded] = useState(false)
   const leftover = useRef<Leftover>(noLeftover())
+  const controller = useRef<AbortController | null>(null)
   const {
     mutate,
     isPending: uploading,
     error: uploadError,
   } = useMutation({
-    mutationFn: (file: File) => uploadPdf(file, leftover.current),
+    mutationFn: (file: File) => {
+      controller.current = new AbortController()
+      return uploadPdf(file, leftover.current, controller.current.signal)
+    },
+    onSettled: () => {
+      controller.current = null
+    },
     onSuccess: ({ event_id: eventId }) => {
       if (eventId === null) setAdded(true)
       else setRun({ eventId, startedAt: Date.now() })
@@ -39,6 +46,10 @@ export default function useIngest() {
     mutate(file)
   }
 
+  function cancel() {
+    controller.current?.abort()
+  }
+
   let state: IngestState = { kind: 'idle' }
   if (uploadError) state = { kind: 'error', error: uploadError }
   else if (runError) state = { kind: 'error', error: runError }
@@ -50,5 +61,5 @@ export default function useIngest() {
     state = { kind: 'done', ingested }
   }
 
-  return { state, start }
+  return { state, start, cancel, cancellable: uploading }
 }

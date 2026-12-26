@@ -23,6 +23,32 @@ type ErrorEnvelope = {
 }
 
 const NETWORK_MESSAGE = "We couldn't reach PolicyLens. Check your connection and try again."
+const TIMEOUT_MESSAGE = 'PolicyLens took too long to answer. Check your connection and try again.'
+
+// How long one API call may take before it ends in an error the user can retry. Tests shorten it.
+export const timeouts = { requestMs: 30_000 }
+
+// A signal that aborts when `given` does or after `ms`, whichever is first; `timedOut` tells them apart.
+// Built on setTimeout (not AbortSignal.timeout) so tests with fake timers control it too.
+export function deadline(ms: number, given?: AbortSignal | null) {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, ms)
+  const forward = () => controller.abort()
+  if (given?.aborted) controller.abort()
+  given?.addEventListener('abort', forward, { once: true })
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    clear: () => {
+      clearTimeout(timer)
+      given?.removeEventListener('abort', forward)
+    },
+  }
+}
 
 async function readError(res: Response): Promise<ApiError> {
   const { status, headers } = res
@@ -36,19 +62,25 @@ async function readError(res: Response): Promise<ApiError> {
 export const REQUESTED_WITH = 'policylens'
 
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const { headers: given, ...rest } = init
+  const { headers: given, signal, ...rest } = init
   const headers = new Headers(given)
   headers.set('X-Requested-With', REQUESTED_WITH)
-  let res: Response
+  const limit = deadline(timeouts.requestMs, signal)
   try {
-    res = await fetch(path, { ...rest, headers, credentials: 'same-origin' })
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err
-    throw new ApiError(NETWORK_MESSAGE, 0, 'network_error', null)
+    let res: Response
+    try {
+      res = await fetch(path, { ...rest, headers, credentials: 'same-origin', signal: limit.signal })
+    } catch (err) {
+      if (limit.timedOut()) throw new ApiError(TIMEOUT_MESSAGE, 0, 'timeout', null)
+      if (err instanceof DOMException && err.name === 'AbortError') throw err
+      throw new ApiError(NETWORK_MESSAGE, 0, 'network_error', null)
+    }
+    if (!res.ok) throw await readError(res)
+    if (res.status === 204) return undefined as T
+    return (await res.json()) as T
+  } finally {
+    limit.clear()
   }
-  if (!res.ok) throw await readError(res)
-  if (res.status === 204) return undefined as T
-  return (await res.json()) as T
 }
 
 export function errorMessage(error: unknown): string {
