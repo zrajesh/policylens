@@ -30,3 +30,8 @@ Status: accepted. Reversible choices made while building 1.8.
   together with the question it replied to, then the policy (documents cascade). PRD F2 asks that
   deleting a policy removes its cached answers; an old answer read through `GET /runs` is then a 404. A failure part way leaves the policy listed, so deleting it again
   finishes the job. Ingestion already drops its chunks when it finds its document gone.
+- **Answers in flight.** Storing an answer takes a share lock on every policy it drew on and drops the
+  answer if any is gone; deleting takes an update lock on the policy first. Whichever runs second sees
+  the other's result, so an answer still being generated when its policy is deleted is never kept.
+- **Undone uploads.** When an upload's job can't be queued, its policy is removed together with its
+  policy.create audit entry, as if the request never happened.

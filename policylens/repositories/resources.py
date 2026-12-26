@@ -246,8 +246,19 @@ class SqlPolicyRepository:
         return NewUpload(policy_id=policy_id, document_id=document_id)
 
     async def remove_upload(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
+        """Undo the upload as if it never happened, its policy.create audit entry included."""
         async with self._sessions.begin() as s:
-            await s.execute(delete(Policy).where(Policy.id == policy_id, Policy.user_id == user_id))
+            removed = await s.scalar(
+                delete(Policy).where(Policy.id == policy_id, Policy.user_id == user_id).returning(Policy.id)
+            )
+            if removed is not None:
+                await s.execute(
+                    delete(AuditLog).where(
+                        AuditLog.actor_id == user_id,
+                        AuditLog.resource_type == "policy",
+                        AuditLog.resource_id == str(policy_id),
+                    )
+                )
 
 
 class SqlDocumentRepository:
@@ -387,6 +398,18 @@ class SqlConversationRepository:
             )
             if owned is None:
                 return None
+            # An answer drawn from a policy deleted meanwhile is dropped. The share lock orders this with
+            # a delete, which locks the policy for update: whichever runs second sees the other's result.
+            if answer.policy_ids:
+                live = (
+                    await s.scalars(
+                        select(Policy.id)
+                        .where(Policy.id.in_(answer.policy_ids), Policy.user_id == user_id)
+                        .with_for_update(read=True)
+                    )
+                ).all()
+                if len(set(live)) < len(set(answer.policy_ids)):
+                    return None
             message_id: uuid.UUID = (
                 await s.execute(
                     insert(Message)
