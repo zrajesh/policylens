@@ -25,7 +25,11 @@ _CODES = {
     502: "upstream_error",
     503: "unavailable",
 }
-_STATUS = {code: status for status, code in _CODES.items()} | {"policy_limit_reached": 409}
+_STATUS = {code: status for status, code in _CODES.items()} | {
+    "policy_limit_reached": 409,
+    "duplicate_document": 409,
+    "ingestion_failed": 422,
+}
 
 
 def envelope(code: str, message: str, status: int, details: Any = None) -> JSONResponse:

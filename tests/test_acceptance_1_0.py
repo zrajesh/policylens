@@ -339,11 +339,11 @@ async def test_sweep_deletes_everything_of_sessions_older_than_7_days(open_site:
         await sessions.sweep(datetime.now(UTC))
 
         await _assert_gone(site, old, old_user, old_session, old_keys)
-        # A 6-day-old session is untouched.
+        # A 6-day-old session is untouched (its question started a conversation).
         assert await site.rows_owned_by(young_user) == {
             "policies": 1,
             "documents": 1,
-            "conversations": 0,
+            "conversations": 1,
             "users": 1,
             "anon_sessions": 1,
         }

@@ -14,8 +14,9 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from policylens.db.tables import AnonSession, Conversation, Document, Policy, User
-from policylens.domain.errors import PolicyLimitReached, Unauthenticated
+from policylens.db.tables import AnonSession, Conversation, Document, Message, Policy, User
+from policylens.domain.errors import DuplicateDocument, NotFound, PolicyLimitReached, Unauthenticated
+from policylens.domain.models import Answer
 from policylens.repositories.resources import (
     SqlConversationRepository,
     SqlDocumentRepository,
@@ -37,6 +38,10 @@ def db(conn: AsyncConnection) -> async_sessionmaker[AsyncSession]:
 
 def key() -> str:
     return f"{uuid.uuid4().hex}.pdf"
+
+
+def sha() -> str:
+    return uuid.uuid4().hex * 2
 
 
 async def test_create_makes_an_anonymous_user_and_its_session(db: async_sessionmaker[AsyncSession]) -> None:
@@ -100,8 +105,7 @@ async def test_delete_user_cascades_and_never_touches_accounts(db: async_session
     store = SqlSessionStore(db)
     policies = SqlPolicyRepository(db)
     session = await store.create(hash_token(new_token()), NOW + timedelta(days=7))
-    async with policies.add_policy_with_document(session.user_id, storage_key=key(), sha256="a" * 64, limit=3):
-        pass
+    await policies.add_policy_with_document(session.user_id, storage_key=key(), sha256=sha(), filename="p.pdf", limit=3)
     async with db.begin() as s:
         await s.execute(insert(Conversation).values(user_id=session.user_id))
         account = (await s.execute(insert(User).values(email="keep@example.test").returning(User.id))).scalar_one()
@@ -127,11 +131,17 @@ async def test_upload_rows_are_owned_and_capped(db: async_sessionmaker[AsyncSess
     session = await store.create(hash_token(new_token()), NOW + timedelta(days=7))
     created = []
     for _ in range(3):
-        async with policies.add_policy_with_document(session.user_id, storage_key=key(), sha256="b" * 64, limit=3) as c:
-            created.append(c)
+        created.append(
+            await policies.add_policy_with_document(
+                session.user_id, storage_key=key(), sha256=sha(), filename="p.pdf", limit=3
+            )
+        )
     with pytest.raises(PolicyLimitReached, match="up to 3 policies"):
-        async with policies.add_policy_with_document(session.user_id, storage_key=key(), sha256="b" * 64, limit=3):
-            pass
+        await policies.check_can_add(session.user_id, sha256=sha(), limit=3)
+    with pytest.raises(PolicyLimitReached, match="up to 3 policies"):
+        await policies.add_policy_with_document(
+            session.user_id, storage_key=key(), sha256=sha(), filename="p.pdf", limit=3
+        )
     assert await store.policy_count(session.user_id) == 3
     async with db() as s:
         doc = await s.get(Document, created[0].document_id)
@@ -144,33 +154,34 @@ async def test_upload_rows_are_owned_and_capped(db: async_sessionmaker[AsyncSess
     )
 
 
-async def test_upload_rows_roll_back_when_the_block_fails(db: async_sessionmaker[AsyncSession]) -> None:
+async def test_an_upload_that_could_not_be_queued_is_removed(db: async_sessionmaker[AsyncSession]) -> None:
     store = SqlSessionStore(db)
     policies = SqlPolicyRepository(db)
     session = await store.create(hash_token(new_token()), NOW + timedelta(days=7))
-    with pytest.raises(RuntimeError):
-        async with policies.add_policy_with_document(session.user_id, storage_key=key(), sha256="c" * 64, limit=3):
-            raise RuntimeError("queue down")
+    up = await policies.add_policy_with_document(
+        session.user_id, storage_key=key(), sha256=sha(), filename="p.pdf", limit=3
+    )
+    await policies.remove_upload(uuid.uuid4(), up.policy_id)  # someone else can't remove it
+    assert await store.policy_count(session.user_id) == 1
+    await policies.remove_upload(session.user_id, up.policy_id)
     assert await store.policy_count(session.user_id) == 0
     assert await store.storage_keys(session.user_id) == []
 
 
 async def test_upload_for_a_deleted_user_is_unauthenticated(db: async_sessionmaker[AsyncSession]) -> None:
     with pytest.raises(Unauthenticated):
-        async with SqlPolicyRepository(db).add_policy_with_document(
-            uuid.uuid4(), storage_key=key(), sha256="d" * 64, limit=3
-        ):
-            pass
+        await SqlPolicyRepository(db).add_policy_with_document(
+            uuid.uuid4(), storage_key=key(), sha256=sha(), filename="p.pdf", limit=3
+        )
 
 
 async def test_session_b_reads_nothing_of_session_a(db: async_sessionmaker[AsyncSession]) -> None:
     store = SqlSessionStore(db)
     a = await store.create(hash_token(new_token()), NOW + timedelta(days=7))
     b = await store.create(hash_token(new_token()), NOW + timedelta(days=7))
-    async with SqlPolicyRepository(db).add_policy_with_document(
-        a.user_id, storage_key=key(), sha256="e" * 64, limit=3
-    ) as up:
-        pass
+    up = await SqlPolicyRepository(db).add_policy_with_document(
+        a.user_id, storage_key=key(), sha256=sha(), filename="p.pdf", limit=3
+    )
     async with db.begin() as s:
         conversation = (
             await s.execute(
@@ -199,10 +210,9 @@ async def test_rows_can_not_be_moved_to_another_session(
     store = SqlSessionStore(db)
     a = await store.create(hash_token(new_token()), NOW + timedelta(days=7))
     b = await store.create(hash_token(new_token()), NOW + timedelta(days=7))
-    async with SqlPolicyRepository(db).add_policy_with_document(
-        a.user_id, storage_key=key(), sha256="f" * 64, limit=3
-    ) as up:
-        pass
+    up = await SqlPolicyRepository(db).add_policy_with_document(
+        a.user_id, storage_key=key(), sha256=sha(), filename="p.pdf", limit=3
+    )
     for statement in (
         update(AnonSession).where(AnonSession.id == a.id).values(user_id=b.user_id),
         update(Policy).where(Policy.id == up.policy_id).values(user_id=b.user_id),
@@ -257,8 +267,9 @@ async def test_concurrent_uploads_never_pass_the_cap(migrated_db_url: str) -> No
 
     async def upload() -> bool:
         try:
-            async with policies.add_policy_with_document(session.user_id, storage_key=key(), sha256="9" * 64, limit=3):
-                await asyncio.sleep(0.05)  # hold the lock while others queue up behind it
+            await policies.add_policy_with_document(
+                session.user_id, storage_key=key(), sha256=sha(), filename="p.pdf", limit=3
+            )
             return True
         except PolicyLimitReached:
             return False
@@ -271,3 +282,106 @@ async def test_concurrent_uploads_never_pass_the_cap(migrated_db_url: str) -> No
         async with db.begin() as s:
             await s.execute(delete(User).where(User.id == session.user_id))
         await engine.dispose()
+
+
+async def _session(db: async_sessionmaker[AsyncSession]) -> uuid.UUID:
+    return (await SqlSessionStore(db).create(hash_token(new_token()), NOW + timedelta(days=7))).user_id
+
+
+async def test_failed_policies_free_their_slot_and_their_file_may_come_again(
+    db: async_sessionmaker[AsyncSession],
+) -> None:
+    user = await _session(db)
+    policies, documents, store = SqlPolicyRepository(db), SqlDocumentRepository(db), SqlSessionStore(db)
+    digest = sha()
+    first = await policies.add_policy_with_document(user, storage_key=key(), sha256=digest, filename="a.pdf", limit=3)
+    with pytest.raises(DuplicateDocument):
+        await policies.check_can_add(user, sha256=digest, limit=3)
+    await documents.set_status(user, first.document_id, "failed", "We couldn't read this file.")
+    assert await store.policy_count(user) == 0
+    await policies.check_can_add(user, sha256=digest, limit=3)
+    for _ in range(3):
+        await policies.add_policy_with_document(user, storage_key=key(), sha256=sha(), filename="b.pdf", limit=3)
+    with pytest.raises(PolicyLimitReached):
+        await policies.add_policy_with_document(user, storage_key=key(), sha256=sha(), filename="c.pdf", limit=3)
+
+
+async def test_the_same_file_is_a_duplicate_only_for_the_same_user(db: async_sessionmaker[AsyncSession]) -> None:
+    a, b = await _session(db), await _session(db)
+    policies = SqlPolicyRepository(db)
+    digest = sha()
+    await policies.add_policy_with_document(a, storage_key=key(), sha256=digest, filename="a.pdf", limit=3)
+    with pytest.raises(DuplicateDocument, match="already added"):
+        await policies.add_policy_with_document(a, storage_key=key(), sha256=digest, filename="a.pdf", limit=3)
+    await policies.add_policy_with_document(b, storage_key=key(), sha256=digest, filename="a.pdf", limit=3)
+
+
+async def test_document_status_and_target_are_owner_scoped(db: async_sessionmaker[AsyncSession]) -> None:
+    a, b = await _session(db), await _session(db)
+    documents = SqlDocumentRepository(db)
+    up = await SqlPolicyRepository(db).add_policy_with_document(
+        a, storage_key=key(), sha256=sha(), filename="My policy.pdf", limit=3
+    )
+    target = await documents.index_target(a, up.document_id)
+    assert target is not None and (target.filename, target.policy_id) == ("My policy.pdf", up.policy_id)
+    assert await documents.index_target(b, up.document_id) is None
+    await documents.set_status(b, up.document_id, "failed", "x")  # not theirs: no effect
+    for status, policy_status in (("indexing", "processing"), ("ready", "ready"), ("failed", "failed")):
+        await documents.set_status(a, up.document_id, status, None if status != "failed" else "plain")
+        async with db() as s:
+            doc = await s.get(Document, up.document_id)
+            policy = await s.get(Policy, up.policy_id)
+        assert doc is not None and policy is not None
+        assert (doc.status, policy.status) == (status, policy_status)
+
+
+async def test_questions_and_answers_are_owned_and_read_only_by_their_owner(
+    db: async_sessionmaker[AsyncSession],
+) -> None:
+    a, b = await _session(db), await _session(db)
+    conversations = SqlConversationRepository(db)
+    asked = await conversations.add_question(a, None, "Is cataract covered?")
+    assert asked.started_conversation
+    stored = await conversations.question(a, asked.message_id)
+    assert stored is not None and stored.content == "Is cataract covered?"
+    assert await conversations.question(b, asked.message_id) is None
+    answer = Answer(answer="Yes, up to 40000.", sources=["p.pdf"], num_contexts=2, degraded=False)
+    answer_id = await conversations.add_answer(a, stored, answer)
+    assert answer_id is not None
+    assert await conversations.answer(a, answer_id) == answer
+    assert await conversations.answer(b, answer_id) is None
+    assert await conversations.answer(a, asked.message_id) is None, "a question is not an answer"
+    assert await conversations.question(a, answer_id) is None, "an answer is not a question"
+    # B can neither add to A's conversation nor answer into it.
+    with pytest.raises(NotFound):
+        await conversations.add_question(b, asked.conversation_id, "Mine now?")
+    assert await conversations.add_answer(b, stored, answer) is None
+    follow_up = await conversations.add_question(a, asked.conversation_id, "And the waiting period?")
+    assert follow_up.conversation_id == asked.conversation_id and not follow_up.started_conversation
+
+
+async def test_removing_a_question_that_could_not_be_queued(db: async_sessionmaker[AsyncSession]) -> None:
+    a = await _session(db)
+    conversations = SqlConversationRepository(db)
+    first = await conversations.add_question(a, None, "First?")
+    second = await conversations.add_question(a, first.conversation_id, "Second?")
+    await conversations.remove_question(a, second)
+    assert await conversations.question(a, second.message_id) is None
+    assert await conversations.question(a, first.message_id) is not None
+    await conversations.remove_question(a, first)
+    async with db() as s:
+        assert await s.get(Conversation, first.conversation_id) is None
+
+
+async def test_deleting_the_user_removes_their_questions_and_answers(db: async_sessionmaker[AsyncSession]) -> None:
+    a = await _session(db)
+    conversations = SqlConversationRepository(db)
+    asked = await conversations.add_question(a, None, "Is it covered?")
+    stored = await conversations.question(a, asked.message_id)
+    assert stored is not None
+    answer_id = await conversations.add_answer(a, stored, Answer(answer="Yes.", sources=[], num_contexts=0))
+    await SqlSessionStore(db).delete_user(a)
+    async with db() as s:
+        for message_id in (asked.message_id, answer_id):
+            assert await s.get(Message, message_id) is None
+        assert await s.get(Conversation, asked.conversation_id) is None

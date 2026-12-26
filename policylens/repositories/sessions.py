@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from policylens.db.tables import AnonSession, Document, Policy, User
 from policylens.domain.models import AnonymousSession
+from policylens.repositories.resources import counted_policies
 
 _COLUMNS = (AnonSession.id, AnonSession.user_id, AnonSession.created_at, AnonSession.expires_at)
 
@@ -45,7 +46,7 @@ class SqlSessionStore:
 
     async def policy_count(self, user_id: uuid.UUID) -> int:
         async with self._sessions() as s:
-            count = await s.scalar(select(func.count()).select_from(Policy).where(Policy.user_id == user_id))
+            count = await s.scalar(select(func.count()).select_from(Policy).where(counted_policies(user_id)))
         return int(count or 0)
 
     async def user_exists(self, user_id: uuid.UUID) -> bool:

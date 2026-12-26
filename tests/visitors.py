@@ -98,8 +98,10 @@ class Visitor:
     async def upload(
         self, body: str = "Cataract surgery is covered up to 40000 rupees per eye.", name: str = "policy.pdf"
     ) -> httpx.Response:
+        # Each upload is a different file: the same file twice is refused as a duplicate.
+        unique = f"{body} Copy {uuid.uuid4().hex[:12]}."
         return await self.request(
-            "POST", f"{API}/upload", files={"file": (name, synthetic_pdf(body), "application/pdf")}
+            "POST", f"{API}/upload", files={"file": (name, synthetic_pdf(unique), "application/pdf")}
         )
 
     async def ask(self, question: str = "Is cataract surgery covered?") -> httpx.Response:

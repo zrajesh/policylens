@@ -30,12 +30,22 @@ class Unauthenticated(ServiceError):
 
     code = "unauthenticated"
 
-    def __init__(self, message: str = "Your session has ended. Reload the page to start a new one.") -> None:
+    def __init__(self, message: str = "Your session has ended. Try again to start a new one.") -> None:
         super().__init__(message)
 
 
 class PolicyLimitReached(ServiceError):
     code = "policy_limit_reached"
+
+
+class DuplicateDocument(ServiceError):
+    code = "duplicate_document"
+
+
+class IngestionFailed(ServiceError):
+    """A document could not be read or indexed. The message is plain and holds no document content."""
+
+    code = "ingestion_failed"
 
 
 class RateLimited(ServiceError):

@@ -62,6 +62,10 @@ class RagService:
         """Remove every chunk the user owns."""
         await self._store.delete_for_user(user_id)
 
+    async def forget_document(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        """Remove the chunks of one of the user's documents."""
+        await self._store.delete_for_document(user_id, document_id)
+
     async def search(
         self, question: str, top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
     ) -> SearchResult:

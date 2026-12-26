@@ -1,30 +1,40 @@
-"""What each background job does with its event data. The Inngest workflows run these as durable
-steps, and the in-process job simulator runs them directly, so both behave the same.
+"""What each background job does. The Inngest workflows run these as durable steps, and the in-process
+job runner runs them directly, so both behave the same.
 
-Every job is scoped to the user named in its event; an event without a valid owner is refused.
+Jobs receive and return only ids, counts and statuses. Inngest keeps event data and step and run
+outputs in its own history, out of reach of "Delete my data" and the 7-day sweep, so document text,
+file names, questions and answers never go there: jobs read them from Postgres and the upload store,
+and write their results back to Postgres, all owned by the session's user.
 """
 
+import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import BaseModel
 
-from policylens.domain.errors import InvalidInput
-from policylens.domain.models import Answer, ChunkedDocument, DocumentRef, IndexResult
+from policylens.domain.errors import IngestionFailed, InvalidInput
+from policylens.domain.models import AnswerRef, DocumentRef, IndexResult
+from policylens.domain.ports import ConversationStore, DocumentIndexStore, UploadStore
 from policylens.services.rag import RagService
+
+log = logging.getLogger("policylens.jobs")
+
+UNREADABLE = "We couldn't read this file. It may be scanned at low quality. Try a clearer copy."
+MAX_TOP_K = 20
 
 
 class IngestRequest(BaseModel):
-    pdf_path: str
-    ref: DocumentRef
+    user_id: uuid.UUID
+    policy_id: uuid.UUID
+    document_id: uuid.UUID
 
 
 class QuestionRequest(BaseModel):
-    question: str
-    top_k: int
     user_id: uuid.UUID
-    policy_id: uuid.UUID | None = None
+    message_id: uuid.UUID
+    top_k: int = 5
 
 
 def _uuid(data: Mapping[str, Any], name: str) -> uuid.UUID:
@@ -35,47 +45,70 @@ def _uuid(data: Mapping[str, Any], name: str) -> uuid.UUID:
 
 
 def ingest_request(data: Mapping[str, Any]) -> IngestRequest:
-    pdf_path = str(data.get("pdf_path") or "")
-    if not pdf_path:
-        raise InvalidInput("The job has no file")
-    ref = DocumentRef(
-        user_id=_uuid(data, "user_id"),
-        policy_id=_uuid(data, "policy_id"),
-        document_id=_uuid(data, "document_id"),
-        source=str(data.get("source_id") or "document.pdf"),
+    return IngestRequest(
+        user_id=_uuid(data, "user_id"), policy_id=_uuid(data, "policy_id"), document_id=_uuid(data, "document_id")
     )
-    return IngestRequest(pdf_path=pdf_path, ref=ref)
 
 
 def question_request(data: Mapping[str, Any]) -> QuestionRequest:
-    policy_id = _uuid(data, "policy_id") if data.get("policy_id") else None
-    return QuestionRequest(
-        question=str(data.get("question") or ""),
-        top_k=int(data.get("top_k", 5)),
-        user_id=_uuid(data, "user_id"),
-        policy_id=policy_id,
-    )
+    try:
+        top_k = min(max(int(data.get("top_k", 5)), 1), MAX_TOP_K)
+    except (TypeError, ValueError):
+        raise InvalidInput("The job has no valid top_k") from None
+    return QuestionRequest(user_id=_uuid(data, "user_id"), message_id=_uuid(data, "message_id"), top_k=top_k)
 
 
-OwnerCheck = Callable[[uuid.UUID], Awaitable[bool]]
+class JobRunner:
+    def __init__(
+        self,
+        rag: RagService,
+        documents: DocumentIndexStore,
+        conversations: ConversationStore,
+        uploads: UploadStore,
+    ) -> None:
+        self._rag = rag
+        self._documents = documents
+        self._conversations = conversations
+        self._uploads = uploads
 
+    async def index(self, data: Mapping[str, Any]) -> IndexResult:
+        """Load, chunk, embed and upsert one document, keeping its status on the row. Returns a count."""
+        request = ingest_request(data)
+        target = await self._documents.index_target(request.user_id, request.document_id)
+        if target is None or target.policy_id != request.policy_id:
+            return IndexResult(ingested=0)  # deleted meanwhile (or not this user's): nothing to do
+        await self._documents.set_status(request.user_id, request.document_id, "indexing")
+        ref = DocumentRef(
+            user_id=target.user_id,
+            policy_id=target.policy_id,
+            document_id=target.document_id,
+            source=target.filename or "document.pdf",
+        )
+        try:
+            doc = await self._rag.load(str(self._uploads.path_for(target.storage_key)), ref)
+            if not doc.chunks:
+                raise IngestionFailed(UNREADABLE)
+            result = await self._rag.index(doc)
+        except Exception as exc:
+            log.warning(
+                "indexing failed", extra={"document_id": str(ref.document_id), "error_type": type(exc).__name__}
+            )
+            await self._documents.set_status(request.user_id, request.document_id, "failed", UNREADABLE)
+            raise IngestionFailed(UNREADABLE) from None
+        # If the data was deleted while we indexed, drop the chunks again so no vectors outlive it.
+        if await self._documents.index_target(request.user_id, request.document_id) is None:
+            await self._rag.forget_document(ref.user_id, ref.document_id)
+            return IndexResult(ingested=0)
+        await self._documents.set_status(request.user_id, request.document_id, "ready")
+        return result
 
-async def keep_if_owner_exists(rag: RagService, is_live_owner: OwnerCheck, doc: ChunkedDocument) -> IndexResult:
-    """Index the chunks, then drop them again if the owner's data was deleted meanwhile, so a purge that
-    races an ingestion never leaves vectors behind."""
-    result = await rag.index(doc)
-    if not await is_live_owner(doc.ref.user_id):
-        await rag.forget(doc.ref.user_id)
-        return IndexResult(ingested=0)
-    return result
-
-
-async def run_ingest(rag: RagService, is_live_owner: OwnerCheck, data: Mapping[str, Any]) -> IndexResult:
-    request = ingest_request(data)
-    doc = await rag.load(request.pdf_path, request.ref)
-    return await keep_if_owner_exists(rag, is_live_owner, doc)
-
-
-async def run_question(rag: RagService, data: Mapping[str, Any]) -> Answer:
-    request = question_request(data)
-    return await rag.ask(request.question, request.top_k, user_id=request.user_id, policy_id=request.policy_id)
+    async def answer(self, data: Mapping[str, Any]) -> AnswerRef:
+        """Answer a stored question from the user's own chunks and store the answer. Returns its id."""
+        request = question_request(data)
+        question = await self._conversations.question(request.user_id, request.message_id)
+        if question is None:
+            return AnswerRef(message_id=None)  # deleted meanwhile
+        answer = await self._rag.ask(
+            question.content, request.top_k, user_id=request.user_id, policy_id=question.policy_id
+        )
+        return AnswerRef(message_id=await self._conversations.add_answer(request.user_id, question, answer))

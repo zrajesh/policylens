@@ -2,13 +2,15 @@
 
 import uuid
 from collections.abc import AsyncIterator, Sequence
-from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
 from policylens.domain.models import (
     AnonymousSession,
+    Answer,
+    IndexTarget,
+    NewQuestion,
     NewUpload,
     OAuthIdentity,
     OwnedConversation,
@@ -19,6 +21,7 @@ from policylens.domain.models import (
     RateDecision,
     RunState,
     ScanResult,
+    StoredQuestion,
 )
 from policylens.domain.policy import RetryPolicy
 
@@ -45,6 +48,10 @@ class UploadStore(Protocol):
 
     def delete(self, path: Path) -> None: ...
 
+    def path_for(self, storage_key: str) -> Path:
+        """Where a stored file lives. Refuses anything that isn't a storage key save() made."""
+        ...
+
     def delete_key(self, storage_key: str) -> None:
         """Delete a stored file by its storage key. Idempotent."""
         ...
@@ -68,6 +75,10 @@ class VectorStore(Protocol):
 
     async def delete_for_user(self, user_id: uuid.UUID) -> None:
         """Delete every point owned by `user_id`. Idempotent."""
+        ...
+
+    async def delete_for_document(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        """Delete every point of one of the user's documents. Idempotent."""
         ...
 
 
@@ -106,12 +117,55 @@ class SessionStore(Protocol):
 
 
 class PolicyStore(Protocol):
-    def add_policy_with_document(
-        self, user_id: uuid.UUID, *, storage_key: str, sha256: str, limit: int
-    ) -> AbstractAsyncContextManager[NewUpload]:
-        """Insert a policy and its wording document for `user_id`, holding a lock on the user so at most
-        `limit` policies exist. The rows commit when the block exits normally and roll back if it
-        raises. Raises PolicyLimitReached when the user already has `limit` policies."""
+    async def check_can_add(self, user_id: uuid.UUID, *, sha256: str, limit: int) -> None:
+        """Raise PolicyLimitReached or DuplicateDocument now, without a lock, so a refused upload is
+        caught before it counts against any rate limit. add_policy_with_document checks again."""
+        ...
+
+    async def add_policy_with_document(
+        self, user_id: uuid.UUID, *, storage_key: str, sha256: str, filename: str, limit: int
+    ) -> NewUpload:
+        """Insert and commit a policy and its wording document for `user_id`, holding a lock on the user
+        so at most `limit` policies that haven't failed exist. Raises PolicyLimitReached, or
+        DuplicateDocument when the user already has a document with this sha256 that hasn't failed.
+        Committed before its job is queued, so the job always finds the rows."""
+        ...
+
+    async def remove_upload(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
+        """Undo add_policy_with_document (the document goes with its policy) when queueing failed."""
+        ...
+
+
+class DocumentIndexStore(Protocol):
+    async def index_target(self, user_id: uuid.UUID, document_id: uuid.UUID) -> IndexTarget | None:
+        """The document's stored file and name, or None if it is gone (or someone else's)."""
+        ...
+
+    async def set_status(
+        self, user_id: uuid.UUID, document_id: uuid.UUID, status: str, error: str | None = None
+    ) -> None:
+        """Set the document's status (indexing, ready, failed) and its policy's to match."""
+        ...
+
+
+class ConversationStore(Protocol):
+    async def add_question(self, user_id: uuid.UUID, conversation_id: uuid.UUID | None, question: str) -> NewQuestion:
+        """Store and commit the question as a user message, in the given conversation (NotFound unless the
+        user owns it) or a new one, before its job is queued."""
+        ...
+
+    async def remove_question(self, user_id: uuid.UUID, question: NewQuestion) -> None:
+        """Undo add_question (and the conversation it started) when queueing failed."""
+        ...
+
+    async def question(self, user_id: uuid.UUID, message_id: uuid.UUID) -> StoredQuestion | None: ...
+
+    async def add_answer(self, user_id: uuid.UUID, question: StoredQuestion, answer: Answer) -> uuid.UUID | None:
+        """Store the answer as an assistant message after the question; None if the conversation is gone."""
+        ...
+
+    async def answer(self, user_id: uuid.UUID, message_id: uuid.UUID) -> Answer | None:
+        """The stored answer, if the user owns it."""
         ...
 
 

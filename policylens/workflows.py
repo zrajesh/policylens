@@ -1,4 +1,8 @@
-"""Inngest durable functions. Thin glue: each step calls RagService, which holds the logic."""
+"""Inngest durable functions. Thin glue: each step calls the JobRunner, which holds the logic.
+
+Inngest keeps every event, step output and run output in its own history, which "Delete my data" and
+the sweep can't reach, so all of them hold only ids, counts and statuses (services/jobs.py).
+"""
 
 import datetime
 import logging
@@ -9,11 +13,10 @@ import inngest
 
 from policylens.core.settings import Settings
 from policylens.domain.errors import ServiceError
-from policylens.domain.models import Answer, ChunkedDocument, IndexResult
+from policylens.domain.models import AnswerRef, IndexResult
 from policylens.services.ingest import INGEST_EVENT
-from policylens.services.jobs import ingest_request, keep_if_owner_exists, run_question
+from policylens.services.jobs import JobRunner
 from policylens.services.query import QUERY_EVENT
-from policylens.services.rag import RagService
 from policylens.services.sessions import SessionService, SweepResult
 
 
@@ -39,12 +42,8 @@ async def _once[T](operation: Callable[[], Awaitable[T]]) -> T:
         raise inngest.NonRetriableError(exc.message) from exc
 
 
-async def _parsed[T](parse: Callable[[Any], T], data: Any) -> T:
-    return parse(data)
-
-
 def build_functions(
-    client: inngest.Inngest, rag: Callable[[], RagService], sessions: Callable[[], SessionService]
+    client: inngest.Inngest, jobs: Callable[[], JobRunner], sessions: Callable[[], SessionService]
 ) -> list[inngest.Function[Any]]:
     @client.create_function(
         fn_id="RAG: Ingest PDF",
@@ -54,26 +53,20 @@ def build_functions(
         rate_limit=inngest.RateLimit(limit=1, period=datetime.timedelta(hours=4), key="event.data.document_id"),
     )
     async def ingest_pdf(ctx: inngest.Context):
-        request = await _once(lambda: _parsed(ingest_request, ctx.event.data))
-        doc = await ctx.step.run(
-            "load-and-chunk",
-            lambda: _once(lambda: rag().load(request.pdf_path, request.ref)),
-            output_type=ChunkedDocument,
-        )
+        data = ctx.event.data
+        # One step, so no chunk text is ever memoized as a step output: it returns only a count.
         result = await ctx.step.run(
-            "embed-and-upsert",
-            lambda: _once(lambda: keep_if_owner_exists(rag(), sessions().is_live_owner, doc)),
-            output_type=IndexResult,
+            "index-document", lambda: _once(lambda: jobs().index(data)), output_type=IndexResult
         )
-        return result.model_dump()
+        return result.model_dump(mode="json")
 
     @client.create_function(fn_id="RAG: Query PDF", trigger=inngest.TriggerEvent(event=QUERY_EVENT))
     async def query_pdf(ctx: inngest.Context):
         data = ctx.event.data
         answer = await ctx.step.run(
-            "search-and-answer", lambda: _once(lambda: run_question(rag(), data)), output_type=Answer
+            "answer-question", lambda: _once(lambda: jobs().answer(data)), output_type=AnswerRef
         )
-        return answer.model_dump()
+        return answer.model_dump(mode="json")
 
     # Anonymous data is deleted 7 days after its session started (feature 1.0).
     @client.create_function(fn_id="Sessions: sweep expired", trigger=inngest.TriggerCron(cron="0 * * * *"))

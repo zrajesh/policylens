@@ -119,3 +119,39 @@ class OwnedConversation(BaseModel):
     policy_id: uuid.UUID | None
     title: str | None
     created_at: datetime
+
+
+class IndexTarget(BaseModel):
+    """What the indexing job needs to find a document's stored file, read from its row."""
+
+    user_id: uuid.UUID
+    policy_id: uuid.UUID
+    document_id: uuid.UUID
+    storage_key: str
+    filename: str | None
+
+
+class AnswerRef(BaseModel):
+    """What the answering job reports: the id of the stored answer, never its text."""
+
+    message_id: uuid.UUID | None
+
+
+class StoredQuestion(BaseModel):
+    conversation_id: uuid.UUID
+    message_id: uuid.UUID
+    content: str
+    policy_id: uuid.UUID | None
+
+
+class NewQuestion(BaseModel):
+    conversation_id: uuid.UUID
+    message_id: uuid.UUID
+    # True when this question started the conversation, so undoing it removes the conversation too.
+    started_conversation: bool = False
+
+
+class QueryAccepted(BaseModel):
+    event_id: str
+    conversation_id: uuid.UUID
+    message_id: uuid.UUID

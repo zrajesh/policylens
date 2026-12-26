@@ -20,13 +20,17 @@ from policylens.core.middleware import RequestIdMiddleware, RequireRequestedWith
 from policylens.core.settings import Settings, get_settings
 from policylens.db.engine import create_engine, session_factory
 from policylens.domain.ports import JobQueue, Probe, VectorStore
-from policylens.repositories.resources import SqlPolicyRepository
+from policylens.repositories.resources import (
+    SqlConversationRepository,
+    SqlDocumentRepository,
+    SqlPolicyRepository,
+)
 from policylens.repositories.sessions import SqlSessionStore
 from policylens.repositories.uploads import LocalUploadStore
 from policylens.repositories.vectors import QdrantVectorStore
 from policylens.services.health import check_health
 from policylens.services.ingest import INGEST_EVENT, IngestService
-from policylens.services.jobs import run_ingest, run_question
+from policylens.services.jobs import JobRunner
 from policylens.services.limits import Limits, UsageLimits
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService
@@ -59,22 +63,23 @@ def create_app(settings: Settings) -> FastAPI:
     sessions = SessionService(
         SqlSessionStore(db), uploads, vectors, limiter, limits, policy_limit=settings.session_policy_limit
     )
-    rag_service: RagService | None = None
+    conversations = SqlConversationRepository(db)
+    runner: JobRunner | None = None
 
-    def rag() -> RagService:
+    def jobs() -> JobRunner:
         # Built on first use: the chunker loads its tokenizer lazily, and startup stays fast.
-        nonlocal rag_service
-        if rag_service is None:
-            rag_service = build_rag_service(providers, vectors)
-        return rag_service
+        nonlocal runner
+        if runner is None:
+            runner = JobRunner(build_rag_service(providers, vectors), SqlDocumentRepository(db), conversations, uploads)
+        return runner
 
     client = build_inngest_client(settings)
     queue: JobQueue
     if settings.jobs_provider == "simulator":
         queue = SimulatedJobQueue(
             {
-                INGEST_EVENT: lambda data: run_ingest(rag(), sessions.is_live_owner, data),
-                QUERY_EVENT: lambda data: run_question(rag(), data),
+                INGEST_EVENT: lambda data: jobs().index(data),
+                QUERY_EVENT: lambda data: jobs().answer(data),
             }
         )
     else:
@@ -82,7 +87,7 @@ def create_app(settings: Settings) -> FastAPI:
     ingest = IngestService(
         uploads, SqlPolicyRepository(db), queue, limits, settings.max_upload_bytes, settings.session_policy_limit
     )
-    queries = QueryService(queue, limits)
+    queries = QueryService(queue, limits, conversations)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -92,8 +97,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     app = FastAPI(title="PolicyLens", lifespan=lifespan)
     app.state.providers = providers
-    # The sweep job and tests reach the session service here.
+    # The sweep job and tests reach the session service and the job queue here.
     app.state.sessions = sessions
+    app.state.jobs = queue
     app.add_middleware(RequireRequestedWith)
     app.add_middleware(RequestIdMiddleware)  # outermost, so every response (even a 403) carries a request id
     install_error_handlers(app)
@@ -104,7 +110,7 @@ def create_app(settings: Settings) -> FastAPI:
     }
     health = partial(check_health, settings.service_name, probes)
     app.include_router(build_router(health, sessions, ingest, queries, settings.trust_proxy), prefix="/api/v1")
-    inngest.fast_api.serve(app, client, build_functions(client, rag, lambda: sessions))
+    inngest.fast_api.serve(app, client, build_functions(client, jobs, lambda: sessions))
     return app
 
 

@@ -46,7 +46,10 @@ class LocalUploadStore:
     def delete(self, path: Path) -> None:
         path.unlink(missing_ok=True)
 
-    def delete_key(self, storage_key: str) -> None:
+    def path_for(self, storage_key: str) -> Path:
         if not _KEY.match(storage_key):
             raise ValueError("not a storage key")
-        (self._root / storage_key).unlink(missing_ok=True)
+        return self._root / storage_key
+
+    def delete_key(self, storage_key: str) -> None:
+        self.path_for(storage_key).unlink(missing_ok=True)

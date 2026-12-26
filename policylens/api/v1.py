@@ -17,7 +17,7 @@ from policylens.api.auth import (
     session_guard,
     set_session_cookie,
 )
-from policylens.api.schemas import EventAccepted, QueryRequest, RunStatus, SessionOut, UploadAccepted
+from policylens.api.schemas import QueryAccepted, QueryRequest, RunStatus, SessionOut, UploadAccepted
 from policylens.domain.models import AnonymousSession, SessionSummary
 from policylens.services.ingest import IngestService
 from policylens.services.query import QueryService
@@ -82,9 +82,10 @@ def build_router(
         accepted = await ingest.submit(session, client, file.filename, _stream(file))
         return UploadAccepted.model_validate(accepted.model_dump())
 
-    @private.post("/query", response_model=EventAccepted, status_code=202)
-    async def query(req: QueryRequest, session: CurrentSession, client: ClientIp) -> EventAccepted:
-        return EventAccepted(event_id=await queries.ask(session, client, req.question, req.top_k))
+    @private.post("/query", response_model=QueryAccepted, status_code=202)
+    async def query(req: QueryRequest, session: CurrentSession, client: ClientIp) -> QueryAccepted:
+        accepted = await queries.ask(session, client, req.question, req.top_k, req.conversation_id)
+        return QueryAccepted.model_validate(accepted.model_dump())
 
     @private.get("/runs/{event_id}", response_model=RunStatus)
     async def run_status(event_id: str, session: CurrentSession) -> RunStatus:

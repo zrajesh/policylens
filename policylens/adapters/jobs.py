@@ -97,6 +97,12 @@ class SimulatedJobQueue:
         self._jobs = jobs
         self._keep = keep
         self._runs: OrderedDict[str, tuple[str, RunState]] = OrderedDict()
+        self._sent: OrderedDict[str, tuple[str, dict[str, Any]]] = OrderedDict()
+
+    def history(self) -> list[tuple[str, dict[str, Any], RunState]]:
+        """(event name, event data, run state) of every job still kept, oldest first: what Inngest
+        would hold. Tests check it carries only ids, counts and statuses."""
+        return [(name, data, self._runs[event_id][1]) for event_id, (name, data) in self._sent.items()]
 
     async def send(self, name: str, data: dict[str, Any]) -> str:
         event_id = uuid.uuid4().hex.upper()
@@ -112,8 +118,10 @@ class SimulatedJobQueue:
                 log.warning("simulated job failed", extra={"event_name": name, "error_type": type(exc).__name__})
                 state = RunState(status="Failed", output={"message": "The job failed."})
         self._runs[event_id] = (str(data.get("user_id") or ""), state)
+        self._sent[event_id] = (name, dict(data))
         while len(self._runs) > self._keep:
             self._runs.popitem(last=False)
+            self._sent.popitem(last=False)
         return event_id
 
     async def run_state(self, event_id: str, *, user_id: uuid.UUID) -> RunState:

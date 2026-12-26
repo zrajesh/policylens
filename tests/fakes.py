@@ -2,13 +2,26 @@
 
 import uuid
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from policylens.domain.errors import NotFound, PolicyLimitReached, Unauthenticated, UpstreamUnavailable
-from policylens.domain.models import AnonymousSession, NewUpload, RunState
+from policylens.domain.errors import (
+    DuplicateDocument,
+    NotFound,
+    PolicyLimitReached,
+    Unauthenticated,
+    UpstreamUnavailable,
+)
+from policylens.domain.models import (
+    AnonymousSession,
+    Answer,
+    IndexTarget,
+    NewQuestion,
+    NewUpload,
+    RunState,
+    StoredQuestion,
+)
 from policylens.domain.policy import RetryPolicy
 
 USER_A = uuid.UUID("00000000-0000-4000-8000-0000000000a1")
@@ -83,6 +96,7 @@ class FakeStore:
         self.searches: list[tuple[list[float], int]] = []
         self.filters: list[tuple[uuid.UUID, uuid.UUID | None]] = []
         self.deleted_for: list[uuid.UUID] = []
+        self.deleted_documents: list[tuple[uuid.UUID, uuid.UUID]] = []
 
     async def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict[str, Any]]) -> None:
         self.upserts.append((ids, vectors, payloads))
@@ -96,6 +110,9 @@ class FakeStore:
 
     async def delete_for_user(self, user_id: uuid.UUID) -> None:
         self.deleted_for.append(user_id)
+
+    async def delete_for_document(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        self.deleted_documents.append((user_id, document_id))
 
 
 class OwnedMemoryStore:
@@ -127,34 +144,121 @@ class OwnedMemoryStore:
     async def delete_for_user(self, user_id: uuid.UUID) -> None:
         self.points = {i: vp for i, vp in self.points.items() if vp[1].get("user_id") != str(user_id)}
 
+    async def delete_for_document(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        self.points = {
+            i: vp
+            for i, vp in self.points.items()
+            if not (vp[1].get("user_id") == str(user_id) and vp[1].get("document_id") == str(document_id))
+        }
+
 
 class FakePolicies:
-    """The policy store's unit of work in memory: rows exist only once the block exits cleanly."""
+    """The policy store in memory: the cap counts policies that haven't failed; a sha256 can't repeat."""
 
     def __init__(self, existing: int = 0, known_users: Sequence[uuid.UUID] = (USER_A, USER_B)) -> None:
         self.rows: list[tuple[uuid.UUID, NewUpload, str, str]] = []
+        self.filenames: dict[uuid.UUID, str] = {}
         self.existing = existing
         self.known_users = set(known_users)
-        self.rolled_back = 0
+        self.removed: list[uuid.UUID] = []
+        self.checks = 0
 
     def count(self, user_id: uuid.UUID) -> int:
         return self.existing + sum(1 for owner, *_ in self.rows if owner == user_id)
 
-    @asynccontextmanager
-    async def add_policy_with_document(
-        self, user_id: uuid.UUID, *, storage_key: str, sha256: str, limit: int
-    ) -> AsyncIterator[NewUpload]:
-        if user_id not in self.known_users:
-            raise Unauthenticated()
+    async def check_can_add(self, user_id: uuid.UUID, *, sha256: str, limit: int) -> None:
+        self.checks += 1
+        if any(owner == user_id and digest == sha256 for owner, _, _, digest in self.rows):
+            raise DuplicateDocument("You've already added this file.")
         if self.count(user_id) >= limit:
             raise PolicyLimitReached(f"You can keep up to {limit} policies at a time.")
+
+    async def add_policy_with_document(
+        self, user_id: uuid.UUID, *, storage_key: str, sha256: str, filename: str, limit: int
+    ) -> NewUpload:
+        if user_id not in self.known_users:
+            raise Unauthenticated()
+        await self.check_can_add(user_id, sha256=sha256, limit=limit)
         created = NewUpload(policy_id=uuid.uuid4(), document_id=uuid.uuid4())
-        try:
-            yield created
-        except BaseException:
-            self.rolled_back += 1
-            raise
         self.rows.append((user_id, created, storage_key, sha256))
+        self.filenames[created.document_id] = filename
+        return created
+
+    async def remove_upload(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
+        self.removed.append(policy_id)
+        self.rows = [r for r in self.rows if not (r[0] == user_id and r[1].policy_id == policy_id)]
+
+
+class FakeDocuments:
+    """Document rows for the indexing job: targets by (owner, id) and the statuses they went through."""
+
+    def __init__(self) -> None:
+        self.targets: dict[tuple[uuid.UUID, uuid.UUID], IndexTarget] = {}
+        self.statuses: list[tuple[uuid.UUID, str, str | None]] = []
+        self.vanish_after_first_read = False
+        self._reads = 0
+
+    def add(
+        self, user_id: uuid.UUID, storage_key: str = "a" * 32 + ".pdf", filename: str | None = "p.pdf"
+    ) -> IndexTarget:
+        target = IndexTarget(
+            user_id=user_id,
+            policy_id=uuid.uuid4(),
+            document_id=uuid.uuid4(),
+            storage_key=storage_key,
+            filename=filename,
+        )
+        self.targets[(user_id, target.document_id)] = target
+        return target
+
+    async def index_target(self, user_id: uuid.UUID, document_id: uuid.UUID) -> IndexTarget | None:
+        self._reads += 1
+        if self.vanish_after_first_read and self._reads > 1:
+            return None
+        return self.targets.get((user_id, document_id))
+
+    async def set_status(
+        self, user_id: uuid.UUID, document_id: uuid.UUID, status: str, error: str | None = None
+    ) -> None:
+        if (user_id, document_id) in self.targets:
+            self.statuses.append((document_id, status, error))
+
+
+class FakeConversations:
+    """Questions and answers in memory, owned by a user."""
+
+    def __init__(self) -> None:
+        self.questions: dict[uuid.UUID, tuple[uuid.UUID, StoredQuestion]] = {}
+        self.answers: dict[uuid.UUID, tuple[uuid.UUID, Answer]] = {}
+        self.removed: list[uuid.UUID] = []
+
+    async def add_question(self, user_id: uuid.UUID, conversation_id: uuid.UUID | None, question: str) -> NewQuestion:
+        stored = StoredQuestion(
+            conversation_id=conversation_id or uuid.uuid4(), message_id=uuid.uuid4(), content=question, policy_id=None
+        )
+        self.questions[stored.message_id] = (user_id, stored)
+        return NewQuestion(
+            conversation_id=stored.conversation_id,
+            message_id=stored.message_id,
+            started_conversation=conversation_id is None,
+        )
+
+    async def remove_question(self, user_id: uuid.UUID, question: NewQuestion) -> None:
+        self.removed.append(question.message_id)
+        self.questions.pop(question.message_id, None)
+
+    async def question(self, user_id: uuid.UUID, message_id: uuid.UUID) -> StoredQuestion | None:
+        owner, stored = self.questions.get(message_id, (None, None))
+        return stored if owner == user_id else None
+
+    async def add_answer(self, user_id: uuid.UUID, question: StoredQuestion, answer: Answer) -> uuid.UUID | None:
+        message_id = uuid.uuid4()
+        self.answers[message_id] = (user_id, answer)
+        return message_id
+
+    async def answer(self, user_id: uuid.UUID, message_id: uuid.UUID) -> Answer | None:
+        owner, answer = self.answers.get(message_id, (None, None))
+        return answer if owner == user_id else None
 
 
 def files_in(path: Path) -> list[Path]:
@@ -242,6 +346,9 @@ class FakeUploads:
 
     def delete(self, path: Path) -> None:
         raise NotImplementedError
+
+    def path_for(self, storage_key: str) -> Path:
+        return Path("/uploads") / storage_key
 
     def delete_key(self, storage_key: str) -> None:
         if self.fail:

@@ -22,10 +22,14 @@ from qdrant_client.models import (
 OWNER_FIELDS = ("user_id", "policy_id", "document_id")
 
 
-def owner_filter(user_id: uuid.UUID, policy_id: uuid.UUID | None = None) -> Filter:
+def owner_filter(
+    user_id: uuid.UUID, policy_id: uuid.UUID | None = None, document_id: uuid.UUID | None = None
+) -> Filter:
     must = [FieldCondition(key="user_id", match=MatchValue(value=str(user_id)))]
     if policy_id is not None:
         must.append(FieldCondition(key="policy_id", match=MatchValue(value=str(policy_id))))
+    if document_id is not None:
+        must.append(FieldCondition(key="document_id", match=MatchValue(value=str(document_id))))
     return Filter(must=list(must))
 
 
@@ -77,4 +81,12 @@ class QdrantVectorStore:
         client = await self._ready()
         await client.delete(
             collection_name=self._collection, points_selector=FilterSelector(filter=owner_filter(user_id)), wait=True
+        )
+
+    async def delete_for_document(self, user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        client = await self._ready()
+        await client.delete(
+            collection_name=self._collection,
+            points_selector=FilterSelector(filter=owner_filter(user_id, document_id=document_id)),
+            wait=True,
         )

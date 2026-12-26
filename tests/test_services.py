@@ -8,6 +8,7 @@ import pytest
 
 from policylens.adapters.ratelimit import InMemoryRateLimiter
 from policylens.domain.errors import (
+    DuplicateDocument,
     InvalidInput,
     NotFound,
     PayloadTooLarge,
@@ -18,7 +19,7 @@ from policylens.domain.errors import (
 )
 from policylens.domain.models import Answer, ChunkedDocument, DocumentRef, RunState, SearchResult
 from policylens.repositories.uploads import LocalUploadStore
-from policylens.services.ingest import INGEST_EVENT, IngestService, safe_source_id
+from policylens.services.ingest import INGEST_EVENT, IngestService, display_name, safe_source_id
 from policylens.services.limits import Limits, UsageLimits
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService, build_messages, chunk_id
@@ -26,6 +27,7 @@ from tests.fakes import (
     USER_A,
     USER_B,
     FakeChunker,
+    FakeConversations,
     FakeEmbedder,
     FakeLLM,
     FakePolicies,
@@ -73,17 +75,18 @@ async def test_ingest_stores_file_records_rows_and_queues_an_owned_event(tmp_pat
     assert accepted.event_id == "01JABCDEFGHJKMNPQRSTVWXYZ0"
     [(name, data)] = queue.sent
     assert name == INGEST_EVENT
-    assert data["source_id"] == "My_Policy_2026_.pdf"
-    assert data["user_id"] == str(USER_A)
-    assert data["policy_id"] == str(accepted.policy_id)
-    assert data["document_id"] == str(accepted.document_id)
-    assert Path(data["pdf_path"]).read_bytes() == PDF
-    assert Path(data["pdf_path"]).parent == tmp_path
+    # Only ids reach the job queue: no path, no file name, no content.
+    assert data == {
+        "user_id": str(USER_A),
+        "policy_id": str(accepted.policy_id),
+        "document_id": str(accepted.document_id),
+    }
     [(owner, created, storage_key, sha256)] = policies.rows
     assert owner == USER_A
     assert (created.policy_id, created.document_id) == (accepted.policy_id, accepted.document_id)
-    assert storage_key == Path(data["pdf_path"]).name
+    assert (tmp_path / storage_key).read_bytes() == PDF
     assert sha256 == hashlib.sha256(PDF).hexdigest()
+    assert policies.filenames[created.document_id] == "My Policy (2026).pdf"
 
 
 @pytest.mark.parametrize("name", ["notes.txt", "policy.pdf.exe", "", None])
@@ -124,7 +127,7 @@ async def test_ingest_rolls_back_rows_and_removes_file_when_queue_is_down(tmp_pa
             anon_session(), None, "a.pdf", stream(PDF)
         )
     assert files_in(tmp_path) == []
-    assert policies.rows == [] and policies.rolled_back == 1
+    assert policies.rows == [] and len(policies.removed) == 1
 
 
 async def test_ingest_refuses_a_fourth_policy_and_leaves_no_file(tmp_path: Path) -> None:
@@ -145,14 +148,39 @@ async def test_ingest_for_a_user_deleted_meanwhile_is_unauthenticated(tmp_path: 
     assert files_in(tmp_path) == []
 
 
-async def test_ingest_is_rate_limited_before_anything_is_stored(tmp_path: Path) -> None:
+async def test_ingest_is_rate_limited_and_leaves_no_file(tmp_path: Path) -> None:
     service = ingest(tmp_path, FakeQueue(), usage=limits(uploads_per_session=1))
     session = anon_session()
     await service.submit(session, "198.18.0.1", "a.pdf", stream(PDF))
     with pytest.raises(RateLimited) as caught:
-        await service.submit(session, "198.18.0.2", "b.pdf", stream(PDF))
+        await service.submit(session, "198.18.0.2", "b.pdf", stream(PDF + b" another"))
     assert 0 < caught.value.retry_after_s <= 3600
     assert len(files_in(tmp_path)) == 1
+
+
+async def test_a_duplicate_is_refused_before_it_uses_upload_quota(tmp_path: Path) -> None:
+    usage = limits(uploads_per_session=2)
+    service = ingest(tmp_path, FakeQueue(), usage=usage)
+    session = anon_session()
+    await service.submit(session, None, "a.pdf", stream(PDF))
+    for _ in range(3):
+        with pytest.raises(DuplicateDocument):
+            await service.submit(session, None, "copy.pdf", stream(PDF))
+    await service.submit(session, None, "b.pdf", stream(PDF + b" another"))
+    assert len(files_in(tmp_path)) == 2
+
+
+@pytest.mark.parametrize(
+    ("given", "shown"),
+    [
+        ("../../secret/My Policy.pdf", "My Policy.pdf"),
+        ("a\x00b\nc.pdf", "a b c.pdf"),
+        ("x" * 300 + ".pdf", "x" * 255),
+        ("", "document.pdf"),
+    ],
+)
+def test_display_names_have_no_path_or_control_characters(given: str, shown: str) -> None:
+    assert display_name(given) == shown
 
 
 def test_safe_source_id_strips_paths_and_unsafe_characters() -> None:
@@ -160,14 +188,25 @@ def test_safe_source_id_strips_paths_and_unsafe_characters() -> None:
     assert safe_source_id("a b/c d.pdf") == "c_d.pdf"
 
 
-async def test_query_queues_question_for_the_session_owner() -> None:
-    queue = FakeQueue()
-    await QueryService(queue, limits()).ask(anon_session(USER_A), None, "Is cataract covered?", 3)
-    assert queue.sent == [(QUERY_EVENT, {"question": "Is cataract covered?", "top_k": 3, "user_id": str(USER_A)})]
+async def test_query_stores_the_question_and_queues_only_ids() -> None:
+    queue, conversations = FakeQueue(), FakeConversations()
+    accepted = await QueryService(queue, limits(), conversations).ask(
+        anon_session(USER_A), None, "Is cataract covered?", 3
+    )
+    assert queue.sent == [(QUERY_EVENT, {"user_id": str(USER_A), "message_id": str(accepted.message_id), "top_k": 3})]
+    owner, stored = conversations.questions[accepted.message_id]
+    assert (owner, stored.content, stored.conversation_id) == (USER_A, "Is cataract covered?", accepted.conversation_id)
+
+
+async def test_a_question_that_cant_be_queued_is_not_kept() -> None:
+    conversations = FakeConversations()
+    with pytest.raises(UpstreamUnavailable):
+        await QueryService(FakeQueue(fail=True), limits(), conversations).ask(anon_session(), None, "Covered?", 3)
+    assert conversations.questions == {} and len(conversations.removed) == 1
 
 
 async def test_questions_are_rate_limited_per_session() -> None:
-    service = QueryService(FakeQueue(), limits(questions_per_session=2))
+    service = QueryService(FakeQueue(), limits(questions_per_session=2), FakeConversations())
     session = anon_session()
     for ip in ("198.18.0.1", "198.18.0.2"):
         await service.ask(session, ip, "Covered?", 3)
@@ -181,20 +220,43 @@ async def test_questions_are_rate_limited_per_session() -> None:
 async def test_run_state_rejects_bad_event_ids(bad: str) -> None:
     queue = FakeQueue()
     with pytest.raises(InvalidInput):
-        await QueryService(queue, limits()).run_state(anon_session(), bad)
+        await QueryService(queue, limits(), FakeConversations()).run_state(anon_session(), bad)
     assert queue.lookups == []
 
 
 async def test_run_state_is_looked_up_for_the_caller_only() -> None:
     queue = FakeQueue()
-    service = QueryService(queue, limits())
+    service = QueryService(queue, limits(), FakeConversations())
     mine = anon_session(USER_A)
     await service.ask(mine, None, "Covered?", 3)
-    queue.state = RunState(status="Completed", output={"answer": "yes"})
-    assert await service.run_state(mine, "01JABCDEFGHJKM") == RunState(status="Completed", output={"answer": "yes"})
+    queue.state = RunState(status="Completed", output={"ingested": 4})
+    assert await service.run_state(mine, "01JABCDEFGHJKM") == RunState(status="Completed", output={"ingested": 4})
     with pytest.raises(NotFound):
         await service.run_state(anon_session(USER_B), "01JABCDEFGHJKM")
     assert [user for _, user in queue.lookups] == [USER_A, USER_B]
+
+
+async def test_a_question_run_reads_its_answer_from_the_owners_rows() -> None:
+    queue, conversations = FakeQueue(), FakeConversations()
+    service = QueryService(queue, limits(), conversations)
+    mine = anon_session(USER_A)
+    await service.ask(mine, None, "Covered?", 3)
+    answer = Answer(answer="Yes, after 2 years.", sources=["p.pdf"], num_contexts=2)
+    answer_id = await conversations.add_answer(USER_A, next(iter(conversations.questions.values()))[1], answer)
+    queue.state = RunState(status="Completed", output={"message_id": str(answer_id)})
+    state = await service.run_state(mine, "01JABCDEFGHJKM")
+    assert state == RunState(status="Completed", output=answer.model_dump())
+    # A run that names an answer the caller doesn't own reads as not found.
+    other_id = await conversations.add_answer(USER_B, next(iter(conversations.questions.values()))[1], answer)
+    queue.state = RunState(status="Completed", output={"message_id": str(other_id)})
+    with pytest.raises(NotFound):
+        await service.run_state(mine, "01JABCDEFGHJKM")
+    queue.state = RunState(status="Completed", output={"message_id": "not-a-uuid"})
+    with pytest.raises(NotFound):
+        await service.run_state(mine, "01JABCDEFGHJKM")
+    # An answer not written (its question was deleted meanwhile) gives no output.
+    queue.state = RunState(status="Completed", output={"message_id": None})
+    assert (await service.run_state(mine, "01JABCDEFGHJKM")).output is None
 
 
 async def test_rag_index_embeds_and_upserts_owned_chunks_with_stable_ids() -> None:
