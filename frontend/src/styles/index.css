@@ -78,6 +78,9 @@
 }
 
 @theme inline {
+  /* Breakpoints from UI_DESIGN.md 4.1: sm 640, lg 1024, xl 1440 (Tailwind's default xl is 1280). */
+  --breakpoint-xl: 90rem;
+
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
   --color-bg: var(--bg);
@@ -156,5 +159,14 @@
     transition-property: opacity !important;
     transition-duration: 100ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

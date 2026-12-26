@@ -1,8 +1,9 @@
 import { Outlet } from '@tanstack/react-router'
-import ThemeSwitch from '@/features/theme/ThemeSwitch'
+import useRouteFocus from '@/features/shell/useRouteFocus'
 
-// Minimal shell for the foundation. The full shell (sidebar, tab bar, routes) is feature 0.5.
+/** Wraps every page: the skip link, and focus moving to the new page's heading after navigation. */
 export default function RootLayout() {
+  useRouteFocus()
   return (
     <div className="min-h-dvh bg-bg text-text">
       <a
@@ -11,15 +12,7 @@ export default function RootLayout() {
       >
         Skip to content
       </a>
-      <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <span className="text-h3 font-semibold text-primary">PolicyLens</span>
-          <ThemeSwitch />
-        </div>
-      </header>
-      <main id="main" tabIndex={-1} className="mx-auto max-w-3xl px-4 pt-8 pb-16 focus:outline-none">
-        <Outlet />
-      </main>
+      <Outlet />
     </div>
   )
 }

@@ -18,7 +18,7 @@ test('ask a question and see the answer, then recover from a server error', asyn
   )
   await page.route('**/api/v1/runs/*', (route) => route.fulfill({ json: { status: 'Completed', output: answer } }))
 
-  await page.goto('/')
+  await page.goto('/ask')
   await page.getByLabel('Your question').fill('Is cataract covered?')
   await page.getByRole('button', { name: 'Ask' }).click()
   await expect(page.getByRole('alert')).toContainText('Could not reach the job queue')
@@ -32,7 +32,7 @@ test('ask a question and see the answer, then recover from a server error', asyn
 
 test('skip link moves focus to the main content', async ({ page, isMobile }) => {
   test.skip(isMobile, 'keyboard skip link is a desktop interaction')
-  await page.goto('/')
+  await page.goto('/ask')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   await page.keyboard.press('Tab')
   const skip = page.getByRole('link', { name: 'Skip to content' })
@@ -56,7 +56,7 @@ test('a failing run-status endpoint ends in a stable error with Retry', async ({
       : route.fulfill({ json: { status: 'Completed', output: answer } })
   })
   await page.clock.install()
-  await page.goto('/')
+  await page.goto('/ask')
   await page.getByLabel('Your question').fill('Is cataract covered?')
   await page.getByRole('button', { name: 'Ask' }).click()
   const alert = page.getByRole('alert')
