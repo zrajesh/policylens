@@ -19,7 +19,7 @@ from policylens.adapters.providers.storage import S3Storage, SimulatedStorage, v
 from policylens.adapters.registry import CAPABILITIES, PROVIDER_KEYS, build_providers, resolve
 from policylens.adapters.resilience import REQUEST_PATH_MAX_TIMEOUT_S, Retry, RetryPolicy
 from policylens.core.settings import ConfigError, Settings
-from policylens.domain.errors import InvalidInput, NotFound, UpstreamUnavailable
+from policylens.domain.errors import InvalidInput, NotFound, PayloadTooLarge, UpstreamUnavailable
 from policylens.domain.models import DocumentRef
 from tests.fakes import USER_A
 
@@ -383,6 +383,38 @@ async def test_simulated_delete_prefix_removes_only_that_folder(tmp_path: Path) 
     with pytest.raises(NotFound):
         await store.get("uploads/u1/a.pdf")
     assert await store.get("uploads/u10/c.pdf") == b"%PDF-1.7"
+
+
+async def test_s3_get_with_a_limit_asks_for_one_byte_more_and_refuses_a_larger_object() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("big.pdf"):
+            return httpx.Response(206, content=b"x" * 11, headers={"Content-Range": "bytes 0-10/125829129"})
+        if request.url.path.endswith("empty.pdf"):
+            return httpx.Response(416)
+        return httpx.Response(206, content=b"%PDF-1", headers={"Content-Range": "bytes 0-5/6"})
+
+    store = S3Storage("http://s3.test", "bucket", "auto", "AKIDTEST", "secret-test", fast_retry(), mock(handler))
+    with pytest.raises(PayloadTooLarge) as err:
+        await store.get("uploads/u1/big.pdf", max_bytes=10)
+    assert err.value.size == 125829129
+    assert seen[0].headers["range"] == "bytes=0-10"
+    assert "range" in seen[0].headers["authorization"].lower()  # the Range header is signed
+    assert await store.get("uploads/u1/small.pdf", max_bytes=10) == b"%PDF-1"
+    assert await store.get("uploads/u1/empty.pdf", max_bytes=10) == b""
+    await store.get("uploads/u1/small.pdf")  # no limit: a plain GET
+    assert "range" not in seen[-1].headers
+
+
+async def test_simulated_get_with_a_limit_refuses_a_larger_object(tmp_path: Path) -> None:
+    store = SimulatedStorage(tmp_path, "bucket", "http://sim.test", b"k" * 32, fast_retry())
+    await store.put("uploads/u1/a.pdf", b"x" * 11, "application/pdf")
+    with pytest.raises(PayloadTooLarge) as err:
+        await store.get("uploads/u1/a.pdf", max_bytes=10)
+    assert err.value.size == 11
+    assert await store.get("uploads/u1/a.pdf", max_bytes=11) == b"x" * 11
 
 
 def test_s3_presigned_url_carries_a_query_signature() -> None:

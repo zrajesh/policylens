@@ -38,7 +38,7 @@ SECRETS = (CLAUSE, "40000", QUESTION, "cataract", "p.pdf", "policy text", "Accor
 class EveryFileStorage(FakeStorage):
     """Storage that holds a synthetic PDF under every key, so each document's file is found."""
 
-    async def get(self, key: str) -> bytes:
+    async def get(self, key: str, max_bytes: int | None = None) -> bytes:
         return b"%PDF-1.7 synthetic"
 
 

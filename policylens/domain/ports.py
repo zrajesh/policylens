@@ -278,8 +278,9 @@ class Reranker(ProviderAdapter, Protocol):
 class ObjectStorage(ProviderAdapter, Protocol):
     async def put(self, key: str, content: bytes, content_type: str) -> None: ...
 
-    async def get(self, key: str) -> bytes:
-        """Raises NotFound when the key does not exist."""
+    async def get(self, key: str, max_bytes: int | None = None) -> bytes:
+        """Raises NotFound when the key does not exist, and PayloadTooLarge (without reading it all) when
+        `max_bytes` is given and the object is larger."""
         ...
 
     async def delete(self, key: str) -> None:

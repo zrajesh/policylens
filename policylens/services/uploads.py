@@ -21,6 +21,7 @@ from policylens.domain.errors import (
     HashMismatch,
     NotAPdf,
     NotFound,
+    PayloadTooLarge,
     SizeMismatch,
     UploadClosed,
     UploadMissing,
@@ -108,6 +109,10 @@ def is_pdf_type(content_type: str) -> bool:
 
 def too_large(size: int, limit: int) -> FileTooLarge:
     return FileTooLarge(f"This file is {human_size(size)}. Files can be up to {human_size(limit)}.")
+
+
+def larger_than(limit: int) -> str:
+    return f"This file is larger than {human_size(limit)}. Files can be up to {human_size(limit)}."
 
 
 def duplicate(found: ExistingDocument) -> DuplicateDocument:
@@ -250,7 +255,13 @@ class UploadService:
     async def _arrived(self, user_id: uuid.UUID, pending: PendingUpload) -> bytes:
         """The file that reached storage, once it passed every check. A rejected file is deleted."""
         try:
-            content = await self._storage.get(pending.storage_key)
+            # At most the limit (plus one byte to tell): a signed PUT can't cap what is uploaded.
+            content = await self._storage.get(pending.storage_key, max_bytes=self._max_bytes)
+        except PayloadTooLarge as big:
+            rejected = too_large(big.size, self._max_bytes) if big.size else FileTooLarge(larger_than(self._max_bytes))
+            await self._storage.delete(pending.storage_key)
+            await self._documents.reject(user_id, pending.document_id, rejected.message)
+            raise rejected from None
         except NotFound:
             if pending.upload_expires_at is not None and pending.upload_expires_at <= self._clock():
                 await self._documents.reject(user_id, pending.document_id, LINK_EXPIRED)

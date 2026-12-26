@@ -408,3 +408,16 @@ async def test_sizes_that_round_alike_are_given_in_bytes() -> None:
         await world.complete(ticket)
     assert f"{len(content):,} bytes" in err.value.message
     assert f"{len(content) + 3:,} bytes" in err.value.message
+
+
+async def test_an_object_far_larger_than_declared_is_refused_without_being_read_whole() -> None:
+    """Fourth evaluation: a signed PUT can't cap the size, so complete reads at most the limit."""
+    world = World(max_bytes=1024)
+    ticket = await world.start()
+    key = world.arrive(ticket, PDF + b"x" * 5000)
+    with pytest.raises(FileTooLarge) as err:
+        await world.complete(ticket)
+    assert "Files can be up to 1 KB" in err.value.message
+    assert world.row(ticket)["status"] == "failed"
+    assert key not in world.storage.objects
+    assert world.queue.sent == []

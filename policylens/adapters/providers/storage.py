@@ -19,7 +19,7 @@ from botocore.credentials import Credentials
 
 from policylens.adapters.providers._http import client
 from policylens.adapters.resilience import Retry, RetryPolicy, check_status
-from policylens.domain.errors import InvalidInput, NotFound
+from policylens.domain.errors import InvalidInput, NotFound, PayloadTooLarge
 
 MAX_KEY_LENGTH = 1024
 MAX_PRESIGN_S = 7 * 24 * 3600
@@ -93,15 +93,24 @@ class S3Storage:
 
             await self._retry.call("storage.put", attempt)
 
-    async def get(self, key: str) -> bytes:
+    async def get(self, key: str, max_bytes: int | None = None) -> bytes:
+        """With `max_bytes`, a ranged GET asks for at most one byte more than allowed, so an oversized
+        object (a signed PUT can't cap its size) is refused without ever being read whole."""
         url = self._url(key)
+        headers = {"Range": f"bytes=0-{max_bytes}"} if max_bytes is not None else None
         async with client(self._transport, self.policy.timeout_s) as http:
 
             async def attempt() -> bytes:
-                response = await http.send(self._signed("GET", url))
+                response = await http.send(self._signed("GET", url, headers=headers))
                 if response.status_code == 404:
                     raise NotFound("Object not found")
-                return check_status(response).content
+                if response.status_code == 416:  # an empty object has no byte 0
+                    return b""
+                content = check_status(response).content
+                if max_bytes is not None and len(content) > max_bytes:
+                    total = response.headers.get("Content-Range", "").rpartition("/")[2]
+                    raise PayloadTooLarge("Object is larger than allowed", int(total) if total.isdigit() else None)
+                return content
 
             return await self._retry.call("storage.get", attempt)
 
@@ -205,11 +214,17 @@ class SimulatedStorage:
 
         await asyncio.to_thread(write)
 
-    async def get(self, key: str) -> bytes:
+    async def get(self, key: str, max_bytes: int | None = None) -> bytes:
         path = self._path(key)
+
+        def read() -> bytes:
+            if max_bytes is not None and (size := path.stat().st_size) > max_bytes:
+                raise PayloadTooLarge("Object is larger than allowed", size)
+            return path.read_bytes()
+
         try:
-            return await asyncio.to_thread(path.read_bytes)
-        except (FileNotFoundError, IsADirectoryError) as exc:
+            return await asyncio.to_thread(read)
+        except (FileNotFoundError, IsADirectoryError, NotADirectoryError) as exc:
             raise NotFound("Object not found") from exc
 
     async def delete(self, key: str) -> None:

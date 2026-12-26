@@ -24,6 +24,10 @@ class ValidationFailed(ServiceError):
 class PayloadTooLarge(ServiceError):
     code = "payload_too_large"
 
+    def __init__(self, message: str, size: int | None = None) -> None:
+        super().__init__(message)
+        self.size = size  # the whole object's size, when known
+
 
 class UpstreamUnavailable(ServiceError):
     code = "upstream_error"

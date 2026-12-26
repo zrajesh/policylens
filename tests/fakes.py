@@ -10,6 +10,7 @@ from policylens.domain.errors import (
     DUPLICATE_MESSAGE,
     DuplicateDocument,
     NotFound,
+    PayloadTooLarge,
     Unauthenticated,
     UpstreamUnavailable,
 )
@@ -404,9 +405,11 @@ class FakeStorage(FakeProvider):
     async def put(self, key: str, content: bytes, content_type: str) -> None:
         self.objects[key] = content
 
-    async def get(self, key: str) -> bytes:
+    async def get(self, key: str, max_bytes: int | None = None) -> bytes:
         if key not in self.objects:
             raise NotFound("Object not found")
+        if max_bytes is not None and len(self.objects[key]) > max_bytes:
+            raise PayloadTooLarge("Object is larger than allowed", len(self.objects[key]))
         return self.objects[key]
 
     async def delete(self, key: str) -> None:
