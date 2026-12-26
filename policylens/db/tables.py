@@ -202,7 +202,9 @@ class Consent(Base):
 class Policy(Base):
     __tablename__ = "policies"
     __table_args__ = (
-        Index("ix_policies_user_id_created_at", "user_id", "created_at"),
+        # Keyset pagination walks (created_at, id) newest first.
+        Index("ix_policies_user_id_created_at_id", "user_id", "created_at", "id"),
+        CheckConstraint("length(name) between 1 and 120", name="name_length"),
         CheckConstraint("period_end is null or period_start is null or period_end >= period_start", name="period"),
         CheckConstraint("active_version is null or active_version > 0", name="active_version"),
         # Target for composite foreign keys that pin child rows to the policy's owner.
@@ -213,6 +215,7 @@ class Policy(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    name: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'Untitled policy'"))
     insurer: Mapped[str | None] = mapped_column(Text)
     plan_name: Mapped[str | None] = mapped_column(Text)
     policy_number_enc: Mapped[bytes | None] = mapped_column(LargeBinary)  # encrypted by the app, never plain
