@@ -78,3 +78,23 @@ describe('UploadPanel', () => {
     expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 0 sections')
   })
 })
+
+describe('UploadPanel refusals that a retry cannot fix', () => {
+  it.each([
+    ['policy_limit_reached', 'You can keep up to 3 policies at a time. To add another, delete your data in the Privacy center and start again.'],
+    ['duplicate_document', "You've already added this file."],
+  ])('shows what to do instead of Retry for %s', async (code, message) => {
+    server.use(http.post('/api/v1/upload', () => errorEnvelope(409, code, message)))
+    await uploadFile()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(message)
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
+  it('keeps Retry for an ended session, which a retry does fix', async () => {
+    server.use(http.post('/api/v1/upload', () => errorEnvelope(401, 'unauthenticated', 'Your session has ended. Try again to start a new one.')))
+    await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try again')
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})
