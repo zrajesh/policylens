@@ -123,6 +123,7 @@ class PendingUpload(BaseModel):
     sha256: str
     size_bytes: int | None
     upload_expires_at: datetime | None
+    error: str | None = None
 
 
 class ExistingDocument(BaseModel):

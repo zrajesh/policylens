@@ -198,7 +198,7 @@ class UploadService:
         if pending is None:
             raise NotFound(DOCUMENT_NOT_FOUND)
         if pending.status == FAILED:
-            raise UploadClosed(ALREADY_CLOSED)
+            raise UploadClosed(LINK_EXPIRED if pending.error == LINK_EXPIRED else ALREADY_CLOSED)
         if pending.status != AWAITING_UPLOAD:
             # Already kept: completing again is a harmless retry and queues nothing more.
             return UploadAccepted(event_id=None, policy_id=pending.policy_id, document_id=document_id)

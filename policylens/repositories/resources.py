@@ -5,7 +5,7 @@ same as for a row that does not exist, so no endpoint can tell the two apart.
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, delete, exists, func, insert, select, tuple_, update
@@ -43,7 +43,8 @@ FAILED = "failed"
 AWAITING_UPLOAD = "awaiting_upload"
 CONVERSATION_NOT_FOUND = "We couldn't find that conversation."
 # Policy status that follows each document status.
-_POLICY_STATUS = {"indexing": "processing", "ready": "ready", "failed": "failed"}
+# An empty policy (its create response lost, or never given a file) stops holding a slot after this.
+EMPTY_POLICY_GRACE = timedelta(minutes=10)
 
 
 def policy_limit_message(limit: int) -> str:
@@ -136,6 +137,21 @@ async def _settle_policies(s: AsyncSession, user_id: uuid.UUID) -> None:
     )
 
 
+async def _derive_policy_status(s: AsyncSession, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
+    """A policy follows all of its documents, not the one that changed last: ready while any is ready,
+    processing while any other is alive, failed only when every one failed. A policy with no documents
+    keeps its status."""
+    statuses = set(
+        (
+            await s.scalars(select(Document.status).where(Document.policy_id == policy_id, Document.user_id == user_id))
+        ).all()
+    )
+    if not statuses:
+        return
+    derived = "ready" if "ready" in statuses else "processing" if statuses - {FAILED} else FAILED
+    await s.execute(update(Policy).where(Policy.id == policy_id, Policy.user_id == user_id).values(status=derived))
+
+
 async def _expire_abandoned(s: AsyncSession, user_id: uuid.UUID) -> None:
     """Uploads whose link expired before complete was called fail, and free their policy's slot.
     Run under the owner's lock before every cap check, so an abandoned upload never locks anyone out."""
@@ -149,6 +165,19 @@ async def _expire_abandoned(s: AsyncSession, user_id: uuid.UUID) -> None:
         .values(status=FAILED, error=LINK_EXPIRED_MESSAGE)
     )
     await _settle_policies(s, user_id)
+    # A policy that never got a file within the grace period stops holding a slot too. Giving it a file
+    # later checks the cap again (declare).
+    no_document = ~exists().where(Document.policy_id == Policy.id, Document.user_id == user_id)
+    await s.execute(
+        update(Policy)
+        .where(
+            Policy.user_id == user_id,
+            Policy.status != FAILED,
+            Policy.created_at <= func.now() - EMPTY_POLICY_GRACE,
+            no_document,
+        )
+        .values(status=FAILED)
+    )
 
 
 class SqlPolicyLibrary:
@@ -391,6 +420,7 @@ class SqlDocumentUploads:
             Document.sha256,
             Document.size_bytes,
             Document.upload_expires_at,
+            Document.error,
         )
         async with self._sessions() as s:
             row = (
@@ -515,12 +545,8 @@ class SqlDocumentRepository:
                 .values(status=status, error=error)
                 .returning(Document.policy_id)
             )
-            if policy_id is not None and status in _POLICY_STATUS:
-                await s.execute(
-                    update(Policy)
-                    .where(Policy.id == policy_id, Policy.user_id == user_id)
-                    .values(status=_POLICY_STATUS[status])
-                )
+            if policy_id is not None:
+                await _derive_policy_status(s, user_id, policy_id)
 
 
 class SqlConversationRepository:

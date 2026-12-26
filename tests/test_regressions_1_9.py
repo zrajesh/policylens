@@ -96,3 +96,71 @@ async def test_a_rejected_upload_frees_its_slot_even_without_the_app_cleaning_up
             assert done.json()["error"]["code"] == "hash_mismatch"
         assert (await visitor.request("GET", f"{API}/session")).json()["policy_count"] == 0
         assert (await visitor.upload()).status_code == 202
+
+
+# Second evaluation.
+
+
+async def test_one_unreadable_extra_document_does_not_lift_the_cap(open_site: OpenSite) -> None:
+    async with open_site() as site:
+        visitor = site.visitor()
+        await visitor.start()
+        first = await visitor.upload("Cataract surgery is covered up to 40000 rupees per eye.")
+        assert first.status_code == 202, first.text
+        for i in range(2):
+            assert (await visitor.upload(f"Readable clause {i}.")).status_code == 202
+        assert (await visitor.request("POST", f"{API}/policies", json={"name": "Fourth"})).status_code == 409
+        # A second file in the first policy that passes complete but can't be read.
+        policy = first.json()["policy_id"]
+        broken = b"%PDF-1.4 not really a pdf " + uuid.uuid4().bytes
+        ticket = (await visitor.request("POST", f"{API}/policies/{policy}/documents", json=declaration(broken))).json()
+        link = ticket["upload"]
+        await site.http.put(link["url"], content=broken, headers=link["headers"])
+        assert (await visitor.request("POST", f"{API}/documents/{ticket['document_id']}/complete")).status_code == 202
+        assert (
+            await site.scalar("select status from documents where id = :d", d=uuid.UUID(ticket["document_id"]))
+            == "failed"
+        )
+        # The policy still has a ready document, so it is ready and still counts.
+        assert (await visitor.request("GET", f"{API}/policies/{policy}")).json()["status"] == "ready"
+        assert (await visitor.request("GET", f"{API}/session")).json()["policy_count"] == 3
+        assert (await visitor.request("POST", f"{API}/policies", json={"name": "Fourth"})).status_code == 409
+
+
+async def test_empty_policies_left_by_lost_responses_stop_holding_slots(open_site: OpenSite) -> None:
+    async with open_site() as site:
+        visitor = site.visitor()
+        await visitor.start()
+        for i in range(3):  # three creates whose responses never reached the app
+            assert (await visitor.request("POST", f"{API}/policies", json={"name": f"Lost {i}"})).status_code == 201
+        assert (await visitor.request("POST", f"{API}/policies", json={"name": "Fourth"})).status_code == 409
+        user = await site.user_id(visitor)
+        await site.execute("update policies set created_at = now() - interval '11 minutes' where user_id = :u", u=user)
+        r = await visitor.upload()
+        assert r.status_code == 202, r.text
+        # An old empty policy given a file later is checked against the cap again, and fits now.
+        lost = await site.scalar(
+            "select id::text from policies where user_id = :u and status = 'failed' order by created_at limit 1", u=user
+        )
+        content = pdf("Late file for an empty policy.")
+        assert (
+            await visitor.request("POST", f"{API}/policies/{lost}/documents", json=declaration(content))
+        ).status_code == 201
+        assert (await visitor.request("GET", f"{API}/policies/{lost}")).json()["status"] == "processing"
+
+
+async def test_completing_after_the_link_expired_says_so(open_site: OpenSite) -> None:
+    async with open_site() as site:
+        visitor = site.visitor()
+        await visitor.start()
+        policy = (await visitor.request("POST", f"{API}/policies", json={"name": "Late"})).json()["id"]
+        content = pdf("Late upload.")
+        ticket = (await visitor.request("POST", f"{API}/policies/{policy}/documents", json=declaration(content))).json()
+        user = await site.user_id(visitor)
+        await site.execute(
+            "update documents set upload_expires_at = now() - interval '1 second' where user_id = :u", u=user
+        )
+        await visitor.request("POST", f"{API}/policies", json={"name": "Triggers the expiry"})
+        late = await visitor.request("POST", f"{API}/documents/{ticket['document_id']}/complete")
+        assert late.status_code == 409
+        assert "expired" in late.json()["error"]["message"]

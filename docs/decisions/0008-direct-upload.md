@@ -40,10 +40,16 @@ Status: accepted. Reversible choices made while building 1.9. Replaces the `POST
   duplicate, or expired) is marked `failed`, and failed policies don't count toward the cap. An upload
   whose link expired without complete is failed under the owner's lock before every cap check
   (create policy, declare), so a closed tab or a dropped connection never locks a session out. A failed
-  policy given a new file counts again and is checked against the cap. In the app, a refused upload
-  deletes its policy; if that delete fails too (offline), the next attempt reuses and renames that
-  policy instead of adding another. An empty policy whose create response was lost still holds its
-  slot until it is deleted (1.14 lists policies).
+  policy given a new file counts again and is checked against the cap. A policy that got no file
+  within 10 minutes of being created (its create response lost, for example) is failed the same way. A
+  policy's status follows all of its documents: ready while any is ready, processing while any other
+  is alive, failed only when every one failed. So one unreadable extra file never frees the slot of a
+  policy that has a ready one.
+- **In the app.** Only a definite refusal (a 4xx) is undone: the policy the attempt added is deleted.
+  An unknown outcome (offline, a lost response, a 5xx) undoes nothing. The next attempt for the same
+  file resumes the declared upload: complete again (idempotent), or PUT again if the file never
+  arrived. If deleting fails, the next attempt reuses and renames that policy. A duplicate that points
+  at the attempt's own policy never deletes it.
 - **Simulator.** Locally the storage simulator stands in for R2 at `/_sim/storage/{key}` (PUT and GET).
   It is mounted outside `/api/v1`, only when storage runs on its simulator, and checks the link's HMAC,
   expiry, method and content type the way R2 checks a presigned URL. `SIM_STORAGE_URL` defaults to the
