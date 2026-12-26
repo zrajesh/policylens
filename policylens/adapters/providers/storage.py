@@ -5,7 +5,9 @@ import asyncio
 import hashlib
 import hmac
 import re
+import shutil
 import time
+import xml.etree.ElementTree as ET  # noqa: S405 - parses our own storage's list response, no entities
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote, urlencode
@@ -32,6 +34,14 @@ def validate_key(key: str) -> str:
     if any(seg in {"", ".", ".."} for seg in segments):
         raise InvalidInput("Invalid storage key")
     return key
+
+
+def validate_prefix(prefix: str) -> str:
+    """A prefix is a valid key ending in '/', so it names a folder and never part of a name."""
+    if not prefix.endswith("/"):
+        raise InvalidInput("Invalid storage prefix")
+    validate_key(prefix.removesuffix("/"))
+    return prefix
 
 
 def _check_expiry(expires_s: int) -> int:
@@ -106,6 +116,28 @@ class S3Storage:
 
             await self._retry.call("storage.delete", attempt)
 
+    async def delete_prefix(self, prefix: str) -> None:
+        """List the keys under `prefix` (ListObjectsV2, 1000 a page) and delete each one."""
+        list_url = f"{self._endpoint}/{quote(self._bucket)}"
+        async with client(self._transport, self.policy.timeout_s) as http:
+            token: str | None = None
+            while True:
+                params = {"list-type": "2", "prefix": validate_prefix(prefix)}
+                if token:
+                    params["continuation-token"] = token
+                url = f"{list_url}?{urlencode(sorted(params.items()), quote_via=quote)}"
+
+                async def attempt(url: str = url) -> bytes:
+                    return check_status(await http.send(self._signed("GET", url))).content
+
+                body = await self._retry.call("storage.list", attempt)
+                keys, token = _listed(body)
+                for key in keys:
+                    if key.startswith(prefix):
+                        await self.delete(key)
+                if not token:
+                    return
+
     def _presign(self, method: str, key: str, expires_s: int, headers: dict[str, str]) -> str:
         request = AWSRequest(method=method, url=self._url(key), headers=headers)
         S3SigV4QueryAuth(self._credentials, "s3", self._region, expires=_check_expiry(expires_s)).add_auth(request)
@@ -116,6 +148,18 @@ class S3Storage:
 
     def presign_get(self, key: str, expires_s: int) -> str:
         return self._presign("GET", key, expires_s, {})
+
+
+def _listed(body: bytes) -> tuple[list[str], str | None]:
+    """Keys and the continuation token of a ListObjectsV2 response."""
+    try:
+        root = ET.fromstring(body)  # noqa: S314 - our own storage's response
+    except ET.ParseError as exc:
+        raise InvalidInput("Storage returned an unreadable list") from exc
+    ns = root.tag.partition("}")[0] + "}" if root.tag.startswith("{") else ""
+    keys = [el.text or "" for el in root.iter(f"{ns}Key")]
+    truncated = (root.findtext(f"{ns}IsTruncated") or "").lower() == "true"
+    return [k for k in keys if k], (root.findtext(f"{ns}NextContinuationToken") if truncated else None)
 
 
 class SimulatedStorage:
@@ -170,6 +214,10 @@ class SimulatedStorage:
 
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(self._path(key).unlink, True)
+
+    async def delete_prefix(self, prefix: str) -> None:
+        path = self._path(validate_prefix(prefix).removesuffix("/"))
+        await asyncio.to_thread(shutil.rmtree, path, True)
 
     def signature(self, method: str, key: str, expires_at: int, content_type: str = "") -> str:
         """HMAC over the method, key, absolute expiry (Unix seconds) and, for uploads, the content type."""

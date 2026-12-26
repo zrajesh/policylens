@@ -7,6 +7,7 @@ the document is kept and document/uploaded is emitted with ids only.
 """
 
 import hashlib
+import logging
 import re
 import uuid
 from collections.abc import Callable
@@ -38,11 +39,14 @@ from policylens.domain.ports import DocumentUploads, JobQueue, ObjectStorage
 from policylens.services.limits import UsageLimits
 from policylens.services.policies import POLICY_NOT_FOUND, canonical_uuid
 
+log = logging.getLogger("policylens.uploads")
+
 DOCUMENT_UPLOADED = "document/uploaded"
 PDF_TYPE = "application/pdf"
 PDF_MAGIC = b"%PDF-"
 LINK_TTL = timedelta(minutes=10)
 AWAITING_UPLOAD = "awaiting_upload"
+UPLOADED = "uploaded"
 FAILED = "failed"
 
 DOCUMENT_NOT_FOUND = "We couldn't find that document."
@@ -78,6 +82,11 @@ def kept_key(user_id: uuid.UUID) -> str:
     return f"documents/{user_id}/{uuid.uuid4().hex}.pdf"
 
 
+def user_prefixes(user_id: uuid.UUID) -> tuple[str, str]:
+    """Every object a user owns lives under one of these, so "Delete my data" can remove them all."""
+    return f"uploads/{user_id}/", f"documents/{user_id}/"
+
+
 def display_name(filename: str) -> str:
     """The name shown in citations: the file's own name without any path or control characters, at most
     255 characters. It is kept on the document row and never sent to background jobs."""
@@ -111,10 +120,10 @@ def check_arrived(content: bytes, *, declared_size: int | None, declared_sha256:
     if len(content) > limit:
         raise too_large(len(content), limit)
     if declared_size is not None and len(content) != declared_size:
-        raise SizeMismatch(
-            f"The file we received is {human_size(len(content))}, but the file you chose is "
-            f"{human_size(declared_size)}. Upload it again."
-        )
+        got, chose = human_size(len(content)), human_size(declared_size)
+        if got == chose:  # rounded alike: say it in bytes, so the two sizes never read the same
+            got, chose = f"{len(content):,} bytes", f"{declared_size:,} bytes"
+        raise SizeMismatch(f"The file we received is {got}, but the file you chose is {chose}. Upload it again.")
     if not content.startswith(PDF_MAGIC):
         raise NotAPdf(NOT_A_PDF_INSIDE)
     if hashlib.sha256(content).hexdigest() != declared_sha256:
@@ -199,8 +208,12 @@ class UploadService:
             raise NotFound(DOCUMENT_NOT_FOUND)
         if pending.status == FAILED:
             raise UploadClosed(LINK_EXPIRED if pending.error == LINK_EXPIRED else ALREADY_CLOSED)
+        if pending.status == UPLOADED:
+            # Kept, but ingestion may never have been queued (the request failed after the file was
+            # kept). Queue it again: ingestion is idempotent and a repeated event is dropped.
+            return await self._queue_ingestion(user_id, pending.policy_id, document_id, reopen=False)
         if pending.status != AWAITING_UPLOAD:
-            # Already kept: completing again is a harmless retry and queues nothing more.
+            # Already being read (or read): completing again is a harmless retry and queues nothing more.
             return UploadAccepted(event_id=None, policy_id=pending.policy_id, document_id=document_id)
         content = await self._arrived(user_id, pending)
         outcome = await self._keep(user_id, pending, content, request_id)
@@ -209,14 +222,30 @@ class UploadService:
         if not outcome.accepted:
             # Another complete for this document got there first.
             return UploadAccepted(event_id=None, policy_id=pending.policy_id, document_id=document_id)
-        data = {"user_id": str(user_id), "policy_id": str(pending.policy_id), "document_id": str(document_id)}
+        accepted = await self._queue_ingestion(user_id, pending.policy_id, document_id, reopen=True)
+        await self._discard(pending.storage_key)
+        return accepted
+
+    async def _queue_ingestion(
+        self, user_id: uuid.UUID, policy_id: uuid.UUID, document_id: uuid.UUID, *, reopen: bool
+    ) -> UploadAccepted:
+        data = {"user_id": str(user_id), "policy_id": str(policy_id), "document_id": str(document_id)}
         try:
             # Only ids: Inngest keeps event data beyond the reach of "Delete my data" and the sweep.
             event_id = await self._queue.send(DOCUMENT_UPLOADED, data)
         except BaseException:
-            await self._documents.reopen(user_id, document_id)
+            if reopen:
+                await self._documents.reopen(user_id, document_id)
             raise
-        return UploadAccepted(event_id=event_id, policy_id=pending.policy_id, document_id=document_id)
+        return UploadAccepted(event_id=event_id, policy_id=policy_id, document_id=document_id)
+
+    async def _discard(self, key: str) -> None:
+        """Delete the upload object once its bytes are kept elsewhere. Best effort: the kept file is what
+        is read, so a storage error here must not fail the upload (the object is a harmless orphan)."""
+        try:
+            await self._storage.delete(key)
+        except Exception as exc:
+            log.warning("upload object not deleted", extra={"error_type": type(exc).__name__})
 
     async def _arrived(self, user_id: uuid.UUID, pending: PendingUpload) -> bytes:
         """The file that reached storage, once it passed every check. A rejected file is deleted."""
@@ -241,7 +270,7 @@ class UploadService:
         self, user_id: uuid.UUID, pending: PendingUpload, content: bytes, request_id: str | None
     ) -> Acceptance:
         """Write the checked bytes where no upload link can write, so what is ingested is what was
-        checked, then record that key. The upload object is deleted either way."""
+        checked, then record that key. The upload object is deleted after ingestion is queued."""
         final_key = kept_key(user_id)
         await self._storage.put(final_key, content, PDF_TYPE)
         try:
@@ -253,5 +282,5 @@ class UploadService:
             raise
         if not outcome.accepted:
             await self._storage.delete(final_key)
-        await self._storage.delete(pending.storage_key)
+            await self._discard(pending.storage_key)
         return outcome

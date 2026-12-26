@@ -19,6 +19,7 @@ from policylens.domain.errors import Unauthenticated
 from policylens.domain.models import AnonymousSession, SessionSummary
 from policylens.domain.ports import ObjectStorage, SessionCache, SessionStore, VectorStore
 from policylens.services.limits import UsageLimits
+from policylens.services.uploads import user_prefixes
 
 log = logging.getLogger("policylens.sessions")
 
@@ -115,6 +116,9 @@ class SessionService:
         Idempotent. The rows go last, so if a step fails the user is still found and purged on retry."""
         for key in await self._store.storage_keys(user_id):
             await self._storage.delete(key)
+        # And anything under the user's prefixes no row points at (an upload object left behind).
+        for prefix in user_prefixes(user_id):
+            await self._storage.delete_prefix(prefix)
         await self._vectors.delete_for_user(user_id)
         await self._cache.forget(await self._store.session_ids(user_id))
         await self._store.delete_user(user_id)

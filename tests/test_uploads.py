@@ -309,9 +309,14 @@ async def test_completing_again_is_a_harmless_retry() -> None:
     world.arrive(ticket, PDF)
     first = await world.complete(ticket)
     again = await world.complete(ticket)
-    assert first.event_id and again.event_id is None
     assert (again.policy_id, again.document_id) == (POLICY_A, ticket.document_id)
-    assert len(world.queue.sent) == 1
+    # Until ingestion starts, completing again queues the same ids again (the caller may never have
+    # got the first event): ingestion is idempotent and Inngest drops the repeat for that document.
+    assert first.event_id and again.event_id
+    assert [data for _, data in world.queue.sent] == [world.queue.sent[0][1]] * 2
+    world.row(ticket)["status"] = "indexing"
+    assert (await world.complete(ticket)).event_id is None
+    assert len(world.queue.sent) == 2
 
 
 async def test_completing_a_rejected_upload_is_refused() -> None:
@@ -358,3 +363,48 @@ def test_a_malformed_document_id_is_not_found(raw: str) -> None:
 )
 def test_sizes_read_plainly(size: int, text: str) -> None:
     assert human_size(size) == text
+
+
+# Regressions from the third evaluation of 1.9.
+
+
+async def test_a_storage_error_cleaning_up_never_leaves_a_kept_document_unqueued() -> None:
+    world = World()
+    ticket = await world.start()
+    upload_key = world.arrive(ticket, PDF)
+    world.storage.fail = True  # deleting the upload object fails
+    accepted = await world.complete(ticket)
+    assert accepted.event_id is not None
+    assert world.row(ticket)["status"] == "uploaded"
+    assert len(world.queue.sent) == 1
+    assert upload_key in world.storage.objects  # left behind; "Delete my data" removes it by prefix
+
+
+async def test_a_retried_complete_queues_a_kept_document_that_never_got_its_event() -> None:
+    world = World(queue_fails=True)
+    ticket = await world.start()
+    world.arrive(ticket, PDF)
+
+    async def crashed(user_id: uuid.UUID, document_id: uuid.UUID) -> None:
+        return None  # the request died after the file was kept: nothing reopened it
+
+    world.documents.reopen = crashed  # type: ignore[method-assign]
+    with pytest.raises(UpstreamUnavailable):
+        await world.complete(ticket)
+    assert world.row(ticket)["status"] == "uploaded"
+    world.queue.fail = False
+    accepted = await world.complete(ticket)
+    assert accepted.event_id is not None
+    assert [name for name, _ in world.queue.sent] == ["document/uploaded"]
+    assert world.row(ticket)["status"] == "uploaded"
+
+
+async def test_sizes_that_round_alike_are_given_in_bytes() -> None:
+    world = World(max_bytes=10_000)
+    content = PDF + b"x" * 3000
+    ticket = await world.start(content, size_bytes=len(content) + 3)
+    world.arrive(ticket, content)
+    with pytest.raises(SizeMismatch) as err:
+        await world.complete(ticket)
+    assert f"{len(content):,} bytes" in err.value.message
+    assert f"{len(content) + 3:,} bytes" in err.value.message

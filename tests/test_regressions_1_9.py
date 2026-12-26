@@ -164,3 +164,23 @@ async def test_completing_after_the_link_expired_says_so(open_site: OpenSite) ->
         late = await visitor.request("POST", f"{API}/documents/{ticket['document_id']}/complete")
         assert late.status_code == 409
         assert "expired" in late.json()["error"]["message"]
+
+
+async def test_delete_my_data_removes_upload_objects_no_row_points_at(open_site: OpenSite) -> None:
+    """Third evaluation: an upload object left behind (a PUT after complete, or a failed clean-up)
+    must not outlive "Delete my data"."""
+    async with open_site() as site:
+        visitor = site.visitor()
+        await visitor.start()
+        user = await site.user_id(visitor)
+        policy = (await visitor.request("POST", f"{API}/policies", json={"name": "Orphan"})).json()["id"]
+        content = pdf("Room rent is capped at 1 percent of the sum insured.")
+        ticket = (await visitor.request("POST", f"{API}/policies/{policy}/documents", json=declaration(content))).json()
+        link = ticket["upload"]
+        assert (await site.http.put(link["url"], content=content, headers=link["headers"])).status_code == 200
+        assert (await visitor.request("POST", f"{API}/documents/{ticket['document_id']}/complete")).status_code == 202
+        # Written again through the still-valid link: an object no row points at.
+        assert (await site.http.put(link["url"], content=content, headers=link["headers"])).status_code == 200
+        assert any(key.startswith(f"uploads/{user}/") for key in site.files())
+        assert (await visitor.request("DELETE", f"{API}/session")).status_code == 204
+        assert [key for key in site.files() if str(user) in key] == []

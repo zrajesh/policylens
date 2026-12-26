@@ -415,6 +415,12 @@ class FakeStorage(FakeProvider):
         self.objects.pop(key, None)
         self.deleted.append(key)
 
+    async def delete_prefix(self, prefix: str) -> None:
+        if self.fail:
+            raise UpstreamUnavailable("storage unavailable")
+        for key in [k for k in self.objects if k.startswith(prefix)]:
+            await self.delete(key)
+
     def presign_put(self, key: str, content_type: str, expires_s: int) -> str:
         return f"https://storage.test/{key}?method=PUT&expires_s={expires_s}"
 

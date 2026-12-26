@@ -342,6 +342,49 @@ async def test_s3_requests_are_signed_and_404_is_not_found() -> None:
     assert "secret-test" not in str(seen[0].headers)
 
 
+async def test_s3_delete_prefix_lists_every_page_and_deletes_only_keys_under_the_prefix() -> None:
+    pages = {
+        None: ("<Key>uploads/u1/a.pdf</Key><Key>uploads/u1/b.pdf</Key>", "true", "tok-2"),
+        "tok-2": ("<Key>uploads/u1/c.pdf</Key><Key>uploads/u10/x.pdf</Key>", "false", ""),
+    }
+    listed: list[str | None] = []
+    deleted: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert request.url.params["prefix"] == "uploads/u1/"
+            token = request.url.params.get("continuation-token")
+            listed.append(token)
+            keys, truncated, nxt = pages[token]
+            body = (
+                '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                f"{keys}<IsTruncated>{truncated}</IsTruncated><NextContinuationToken>{nxt}</NextContinuationToken>"
+                "</ListBucketResult>"
+            )
+            return httpx.Response(200, content=body.encode())
+        deleted.append(request.url.path)
+        return httpx.Response(204)
+
+    store = S3Storage("http://s3.test", "bucket", "auto", "AKIDTEST", "secret-test", fast_retry(), mock(handler))
+    await store.delete_prefix("uploads/u1/")
+    assert listed == [None, "tok-2"]
+    assert deleted == ["/bucket/uploads/u1/a.pdf", "/bucket/uploads/u1/b.pdf", "/bucket/uploads/u1/c.pdf"]
+    for bad in ("uploads/u1", "../", "uploads//"):
+        with pytest.raises(InvalidInput):
+            await store.delete_prefix(bad)
+
+
+async def test_simulated_delete_prefix_removes_only_that_folder(tmp_path: Path) -> None:
+    store = SimulatedStorage(tmp_path, "bucket", "http://sim.test", b"k" * 32, fast_retry())
+    for key in ("uploads/u1/a.pdf", "uploads/u1/b.pdf", "uploads/u10/c.pdf"):
+        await store.put(key, b"%PDF-1.7", "application/pdf")
+    await store.delete_prefix("uploads/u1/")
+    await store.delete_prefix("uploads/u1/")  # idempotent
+    with pytest.raises(NotFound):
+        await store.get("uploads/u1/a.pdf")
+    assert await store.get("uploads/u10/c.pdf") == b"%PDF-1.7"
+
+
 def test_s3_presigned_url_carries_a_query_signature() -> None:
     store = S3Storage("http://s3.test", "bucket", "auto", "AKIDTEST", "secret-test", fast_retry())
     url = store.presign_get("users/u1/a.pdf", 300)
