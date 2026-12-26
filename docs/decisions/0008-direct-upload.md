@@ -58,8 +58,17 @@ Status: accepted. Reversible choices made while building 1.9. Replaces the `POST
   complete is what refuses an oversized file with a clear reason.
 - **Deployment.** The R2 bucket needs a CORS rule allowing `PUT` with `Content-Type` from the app's
   origin, and lifecycle rules expiring `uploads/` objects after a day.
-- **Known limits.** Complete reads the whole object (up to 25 MB) to hash it, under the background
-  storage budget (30 s per attempt), not the 2 s request-path budget. A PUT that lands after complete or
-  after its policy was deleted leaves an orphan under `uploads/`, which the lifecycle rule removes (the
-  simulator keeps it). A presigned PUT
-  can't cap the size in R2, which is why complete re-checks it.
+- **Size cap at complete.** A presigned PUT can't cap the size in R2, so complete reads the object with
+  a ranged GET of at most `MAX_UPLOAD_BYTES + 1` bytes: anything larger is refused (413
+  `file_too_large`, with the real size from `Content-Range`) and deleted without ever being read whole.
+  The simulator checks the file's size before reading it.
+- **Clean-up.** Ingestion is queued before the upload object is deleted, and that delete is best effort;
+  a retried complete re-queues a kept document that is not yet being read. "Delete my data" and the
+  sweep delete every object under the user's `uploads/` and `documents/` prefixes, so an upload object
+  no row points at never outlives the session's data.
+- **Browser timeouts.** Every API call ends after 30 s and a PUT after 3 minutes, each in an error with
+  Retry; an upload in progress can be cancelled. A cancelled or timed-out attempt is resumed, not undone.
+- **Known limits.** Complete hashes up to 25 MB under the background storage budget (30 s per attempt),
+  not the 2 s request-path budget. A PUT that lands after complete, after its policy was deleted or after
+  "Delete my data" leaves an orphan under `uploads/` until the lifecycle rule removes it a day later (the
+  simulator keeps it).
