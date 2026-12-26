@@ -60,6 +60,8 @@ def body_for(method: str, path: str) -> dict[str, Any]:
         from tests.test_acceptance_0_3 import synthetic_pdf
 
         return {"files": {"file": ("p.pdf", synthetic_pdf("Synthetic clause."), "application/pdf")}}
+    if method == "PATCH" and "/policies/" in path:
+        return {"json": {"name": "Renamed policy"}}
     if method in {"POST", "PUT", "PATCH"}:
         return {"json": {"question": "Is it covered?", "top_k": 1}}
     return {}
