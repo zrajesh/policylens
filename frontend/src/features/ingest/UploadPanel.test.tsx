@@ -199,3 +199,57 @@ describe('UploadPanel direct upload', () => {
     expect(created).toBe(1)
   })
 })
+
+describe('UploadPanel when cleaning up fails too', () => {
+  it('reuses the policy it could not remove on the next attempt instead of adding another', async () => {
+    let failPut = true
+    let created = 0
+    const renamed: string[] = []
+    server.use(
+      http.post('/api/v1/policies', () => {
+        created += 1
+        return HttpResponse.json({ id: 'policy-1' }, { status: 201 })
+      }),
+      http.patch('/api/v1/policies/:id', ({ params }) => {
+        renamed.push(String(params.id))
+        return HttpResponse.json({ id: String(params.id) })
+      }),
+      http.put('/_sim/storage/*', () => (failPut ? HttpResponse.error() : new HttpResponse(null, { status: 200 }))),
+      http.delete('/api/v1/policies/:id', () => HttpResponse.error()),
+      http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 2 } })),
+    )
+    const user = await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't upload the file")
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't upload the file")
+    failPut = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 2 sections')
+    expect(created).toBe(1)
+    expect(renamed).toEqual(['policy-1', 'policy-1'])
+  })
+
+  it('adds a new policy when the one it kept was removed meanwhile', async () => {
+    let created = 0
+    let failComplete = true
+    server.use(
+      http.post('/api/v1/policies', () => {
+        created += 1
+        return HttpResponse.json({ id: `policy-${created}` }, { status: 201 })
+      }),
+      http.patch('/api/v1/policies/:id', () => errorEnvelope(404, 'not_found', "We couldn't find that policy.")),
+      http.delete('/api/v1/policies/:id', () => HttpResponse.error()),
+      http.post('/api/v1/documents/:id/complete', () =>
+        failComplete
+          ? errorEnvelope(502, 'upstream_error', 'Could not reach the job queue')
+          : HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-2', document_id: 'document-1' }, { status: 202 }),
+      ),
+    )
+    const user = await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not reach the job queue')
+    failComplete = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/sections from/)).toBeInTheDocument()
+    expect(created).toBe(2)
+  })
+})

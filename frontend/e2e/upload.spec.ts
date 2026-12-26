@@ -81,3 +81,33 @@ test('a failed upload to storage can be retried', async ({ page }) => {
   await expect(page.getByText(/sections from retry\.pdf/)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
+
+test('dropping offline during the upload, again and again, never uses up the policy slots', async ({ page, context }) => {
+  let drops = 0
+  await page.route('**/_sim/storage/**', async (route) => {
+    if (route.request().method() === 'PUT' && drops < 3) {
+      drops += 1
+      await context.setOffline(true) // the cleanup that follows fails too
+      await route.abort('internetdisconnected')
+      return
+    }
+    await route.continue()
+  })
+  await page.goto('/policies')
+  await page.getByLabel('Policy PDF', { exact: true }).setInputFiles({
+    name: 'flaky.pdf',
+    mimeType: 'application/pdf',
+    buffer: unique('Day care procedures are covered.'),
+  })
+  await page.getByRole('button', { name: 'Read policy' }).click()
+  for (let i = 0; i < 3; i += 1) {
+    await expect(page.getByRole('alert')).toContainText("We couldn't upload the file")
+    await context.setOffline(false)
+    await page.getByRole('button', { name: 'Retry' }).click()
+  }
+  await expect(page.getByText(/sections from flaky\.pdf/)).toBeVisible({ timeout: 30_000 })
+  const session = await page.request.get('/api/v1/session')
+  expect(((await session.json()) as { policy_count: number }).policy_count).toBe(1)
+  const listed = await page.request.get('/api/v1/policies')
+  expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(1)
+})
