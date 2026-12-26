@@ -1,6 +1,13 @@
 import { useState, type FormEvent } from 'react'
-import { errorMessage } from '@/lib/api'
+import { ApiError, errorMessage } from '@/lib/api'
 import useIngest from './useIngest'
+
+// Refusals a retry can't fix: the server's message says what to do instead.
+const FINAL_CODES = new Set(['policy_limit_reached', 'duplicate_document'])
+
+function canRetry(error: unknown): boolean {
+  return !(error instanceof ApiError && FINAL_CODES.has(error.code))
+}
 
 export default function UploadPanel() {
   const [file, setFile] = useState<File | null>(null)
@@ -53,9 +60,11 @@ export default function UploadPanel() {
         <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 text-small text-not-covered">
           <span aria-hidden="true">⚠</span>
           <span>{errorMessage(state.error)}</span>
-          <button type="button" onClick={() => handleSubmit()} className="min-h-11 px-2 font-medium text-primary underline">
-            Retry
-          </button>
+          {canRetry(state.error) ? (
+            <button type="button" onClick={() => handleSubmit()} className="min-h-11 px-2 font-medium text-primary underline">
+              Retry
+            </button>
+          ) : null}
         </div>
       )}
     </section>
