@@ -83,10 +83,14 @@ class User(Base):
         ),
         CheckConstraint(_in("locale", LOCALES), name="locale"),
         CheckConstraint("length(email) between 3 and 320", name="email_length"),
+        # An anonymous session (MVP, feature 1.0) owns a user row without an email.
+        CheckConstraint("is_anonymous or email is not null", name="email_unless_anonymous"),
+        Index("ix_users_anonymous_created_at", "created_at", postgresql_where=text("is_anonymous")),
     )
 
     id: Mapped[uuid.UUID] = _pk()
-    email: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str | None] = mapped_column(Text)
+    is_anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_hash: Mapped[str | None] = mapped_column(Text)  # null for Google-only accounts
     name: Mapped[str | None] = mapped_column(Text)
@@ -149,6 +153,28 @@ class Session(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     user_agent: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class AnonSession(Base):
+    """An anonymous browser session (feature 1.0). Only the sha256 of its token is stored."""
+
+    __tablename__ = "anon_sessions"
+    __table_args__ = (
+        CheckConstraint("token_hash ~ '^[0-9a-f]{64}$'", name="token_hash_hex"),
+        CheckConstraint("expires_at > created_at", name="expires_after_created"),
+        Index("ix_anon_sessions_expires_at", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    # One session per anonymous user; the unique constraint also indexes the foreign key.
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    created_at: Mapped[datetime] = _created()
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = _updated()
 
 
