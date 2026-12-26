@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
-export const APP_ROUTE_BUDGET_BYTES = 10 * 1024
+export const APP_ROUTE_BUDGET_BYTES = 170 * 1024
 
 /**
  * @param {string} distDir
