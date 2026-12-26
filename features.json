@@ -130,12 +130,12 @@
         "A deliberately failing test makes CI red (shown once, then reverted)",
         "Bundle budget over the limit fails CI"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Independent evaluator PASS (2026-12-26): CI runs on every push to main and is green (51967355094 at 1d9d5c7, all 4 jobs); deliberate failing test turned only backend Tests red (51966329451) and the budget breach only the frontend build step (51966442782), both reverted green; all actions SHA-pinned; gitleaks, npm audit, pip-audit and Playwright with axe run.",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Evaluation 1 PASS (2026-12-26). Minors left: gitleaks tarball downloaded without a checksum; test_the_red_runs_are_recorded passed even while the evidence said Pending; redis and qdrant service containers lack health checks; acceptance tests pushed failing turn main red until the code lands (b6df462); init.sh has no guard against a concurrent Vite build; pinned SHAs not cross-checked against their version comments.",
       "mvp": true,
       "deferred": false
     },

@@ -8,6 +8,7 @@ Every action is pinned to a commit SHA. `tests/test_acceptance_0_6.py` keeps tha
 ## 1. CI runs on every push to main and is green
 
 - Green run before this feature's changes: https://github.com/zrajesh/policylens/actions/runs/51945774935
+- Green run of the finished pipeline (all four jobs, audit included): https://github.com/zrajesh/policylens/actions/runs/51967355094
 
 ## 2. A deliberately failing test makes CI red (shown once, then reverted)
 
