@@ -59,11 +59,35 @@ jobs:
     defaults:
       run:
         working-directory: frontend
+    # The e2e run starts the real API (sessions, cookies, isolation), which needs these.
+    env:
+      E2E_DATABASE_URL: postgresql+asyncpg://policylens@localhost:5432/policylens_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+      qdrant:
+        image: qdrant/qdrant:v1.15.1
+        ports: ["6333:6333"]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      - uses: astral-sh/setup-uv@e92bafb6253dcd438e0484186d7669ea7a8ca1cc # v6.4.3
+      - name: Python dependencies and the e2e database
+        working-directory: .
+        run: |
+          uv sync
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "create role policylens login createdb"
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "create database policylens_test owner policylens"
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck

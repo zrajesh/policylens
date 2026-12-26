@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test'
 // provider is simulated, so the API needs only Postgres, Qdrant and Redis. Ports and stores can be
 // moved with E2E_* variables so a run never touches another checkout's servers or data.
 const PORT = Number(process.env.E2E_PORT ?? 4173)
-const API_PORT = Number(process.env.E2E_API_PORT ?? 8000)
+const API_PORT = Number(process.env.E2E_API_PORT ?? 8010)
 const API_URL = `http://127.0.0.1:${API_PORT}`
 
 const apiEnv: Record<string, string> = {
