@@ -42,7 +42,7 @@ _POLICY_STATUS = {"indexing": "processing", "ready": "ready", "failed": "failed"
 def policy_limit_message(limit: int) -> str:
     return (
         f"You can keep up to {limit} policies at a time. "
-        "To add another, delete your data in the Privacy center and start again."
+        "To add another, delete one of them first."
     )
 
 

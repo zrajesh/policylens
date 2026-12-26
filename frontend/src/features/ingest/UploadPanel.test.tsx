@@ -84,7 +84,7 @@ describe('UploadPanel', () => {
 
 describe('UploadPanel refusals that a retry cannot fix', () => {
   it.each([
-    ['policy_limit_reached', 'You can keep up to 3 policies at a time. To add another, delete your data in the Privacy center and start again.'],
+    ['policy_limit_reached', 'You can keep up to 3 policies at a time. To add another, delete one of them first.'],
     ['duplicate_document', "You've already added this file."],
     ['not_a_pdf', 'Only PDF files can be added. Choose the policy document as a PDF.'],
     ['file_too_large', 'This file is 30 MB. Files can be up to 25 MB.'],
