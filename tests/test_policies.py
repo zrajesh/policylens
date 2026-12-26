@@ -20,6 +20,7 @@ from policylens.services.policies import (
     parse_policy_id,
 )
 
+MIXED = uuid.UUID("abcdef01-2345-4678-9abc-def012345678")
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
 
 
@@ -104,6 +105,17 @@ def test_a_cursor_round_trips() -> None:
         base64.urlsafe_b64encode(b'["2026-12-26T12:00:00+00:00", "nope"]').decode(),
         base64.urlsafe_b64encode(b'{"a": 1}').decode(),
         "A" * 201,
+        # Well formed JSON of the wrong shape or out of range (evaluation 1 of 1.8: these were 500s).
+        base64.urlsafe_b64encode(b'["2020-01-01T00:00:00+00:00",123]').decode(),
+        base64.urlsafe_b64encode(b'["2020-01-01T00:00:00+00:00",true]').decode(),
+        base64.urlsafe_b64encode(b'["2020-01-01T00:00:00+00:00",["a"]]').decode(),
+        base64.urlsafe_b64encode(b'[123,"%s"]' % str(uuid.uuid4()).encode()).decode(),
+        base64.urlsafe_b64encode(b'["9999-12-31T23:59:59-14:00","%s"]' % str(uuid.uuid4()).encode()).decode(),
+        base64.urlsafe_b64encode(b'["0001-01-01T00:00:00+14:00","%s"]' % str(uuid.uuid4()).encode()).decode(),
+        base64.urlsafe_b64encode(b'["2020-01-01T00:00:00+00:00","%s"]' % str(uuid.uuid4()).upper().encode()).decode(),
+        base64.urlsafe_b64encode(b'["2020-01-01T00:00:00+00:00","a","b"]').decode(),
+        base64.urlsafe_b64encode(b"\xff\xfe").decode(),
+        "abc=",
     ],
 )
 def test_anything_else_is_refused_as_a_cursor(cursor: str) -> None:
@@ -116,7 +128,15 @@ def test_anything_else_is_refused_as_a_cursor(cursor: str) -> None:
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [("  Star  Health ", "Star Health"), ("a\x00b\tc\nd", "a b c d"), ("\x07", ""), ("Care", "Care")],
+    [
+        ("  Star  Health ", "Star Health"),
+        ("a\x00b\tc\nd", "a b c d"),
+        ("\x07", ""),
+        ("Care", "Care"),
+        ("\u202eRTL \u200b zero", "RTL zero"),
+        ("\ufeff\u2066Plan\u2069", "Plan"),
+        ("स्टार हेल्थ", "स्टार हेल्थ"),
+    ],
 )
 def test_names_are_trimmed_and_lose_control_characters(raw: str, expected: str) -> None:
     assert clean_name(raw) == expected
@@ -135,9 +155,22 @@ def test_an_upload_is_named_after_its_file(filename: str, expected: str) -> None
     assert name_from_file(filename) == expected
 
 
-def test_a_malformed_id_is_not_found() -> None:
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "../etc/passwd",
+        str(MIXED).upper(),
+        MIXED.hex,
+        f"{{{MIXED}}}",
+        f"urn:uuid:{MIXED}",
+    ],
+)
+def test_only_the_canonical_spelling_of_an_id_is_found(raw: str) -> None:
     with pytest.raises(NotFound):
-        parse_policy_id("../etc/passwd")
+        parse_policy_id(raw)
+
+
+def test_a_canonical_id_is_parsed() -> None:
     assert parse_policy_id(str(uuid.UUID(int=1))) == uuid.UUID(int=1)
 
 
