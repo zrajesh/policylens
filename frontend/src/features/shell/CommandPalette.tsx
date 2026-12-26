@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { Search } from 'lucide-react'
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { filterCommands, type Command } from './commands'
@@ -34,8 +34,8 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           {open ? (
             <PaletteBody
-              onDone={() => {
-                navigated.current = true
+              onDone={(movesPage) => {
+                navigated.current = movesPage
                 onOpenChange(false)
               }}
             />
@@ -49,8 +49,9 @@ export default function CommandPalette({ open, onOpenChange }: CommandPalettePro
 /* Options of the WAI-ARIA combobox pattern: keyboard selection happens in the input
    (aria-activedescendant), so these elements take roles and a click shortcut, not focus. */
 /* oxlint-disable jsx-a11y/no-noninteractive-element-to-interactive-role, jsx-a11y/prefer-tag-over-role, jsx-a11y/click-events-have-key-events */
-function PaletteBody({ onDone }: { onDone: () => void }) {
+function PaletteBody({ onDone }: { onDone: (movesPage: boolean) => void }) {
   const navigate = useNavigate()
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
   const listId = useId()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -60,7 +61,8 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
   function run(command: Command | undefined) {
     if (!command) return
     const { to } = command
-    onDone()
+    // A command for the page already open moves nowhere, so focus goes back to where it was.
+    onDone(to !== pathname)
     void navigate({ to })
   }
 

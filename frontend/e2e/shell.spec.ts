@@ -131,6 +131,20 @@ test.describe('keyboard navigation (desktop)', () => {
     await expect(search).toBeFocused()
   })
 
+  test('a palette command for the page already open returns focus to where it was', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/home')
+    const search = page.getByRole('button', { name: /Search/ })
+    await search.focus()
+    await page.keyboard.press('Enter')
+    const palette = page.getByRole('dialog', { name: 'Command palette' })
+    await expect(palette).toBeVisible()
+    await page.keyboard.type('home')
+    await page.keyboard.press('Enter')
+    await expect(palette).toBeHidden()
+    await expect(search).toBeFocused()
+  })
+
   test('links from the public pages lead into the auth routes by keyboard', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('link', { name: 'Sign in' }).first().focus()
@@ -263,6 +277,26 @@ test.describe('mobile tab bar', () => {
     await expect(tabs).toHaveAttribute('data-hidden', 'false')
     await expect(tabs).toBeInViewport()
   })
+
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    test(`comes back fully visible while it holds keyboard focus (${reducedMotion})`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion })
+      await page.setViewportSize({ width: 375, height: 700 })
+      await page.goto('/home')
+      const tabs = page.getByRole('navigation', { name: 'Tabs' })
+      await page.evaluate(() => {
+        document.getElementById('main')?.append(Object.assign(document.createElement('div'), { style: 'height:3000px' }))
+      })
+      await page.mouse.wheel(0, 600)
+      await expect(tabs).toHaveAttribute('data-hidden', 'true')
+      await page.keyboard.press('Shift+Tab')
+      await expect(tabs.getByRole('link', { name: 'Me', exact: true })).toBeFocused()
+      await expect(tabs).toHaveAttribute('data-hidden', 'false')
+      await expect(tabs).toBeInViewport({ ratio: 1 })
+      await expect(tabs).toHaveCSS('opacity', '1')
+      await expect(tabs).toHaveCSS('pointer-events', 'auto')
+    })
+  }
 
   test('with reduced motion the tab bar fades instead of sliding', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
