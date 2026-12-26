@@ -49,7 +49,9 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | Date (UTC) | Features | Result |
 |---|---|---|
 | 2026-12-20 21:10 | 0.2, 0.4 | 0.4 PASS (evaluator). 0.2 FAIL ×3 on schema per-user isolation (attempts 1); all findings fixed in f4f0e4a, CI green, needs re-evaluation |
+| 2026-12-26 10:10 | 0.3, 0.5 | 0.3: evaluations 1 and 2 FAIL, findings fixed in cd3a01b and 74efe97; evaluation 3 PASS (the PASS another run recorded in c66a24c is the one kept). 0.5: built (08f6ae8, CI green), evaluation 1 FAIL on the rail overflowing short viewports; findings in features.json notes. The run stopped early: a concurrent run took the lock at 10:41Z. |
 
 ## Blockers
 
-None.
+- 2026-12-26: two build runs worked at once. One took the lock at 10:10Z, and another reset it to 10:41Z (e5be82e)
+  while the first lock was still valid. Both evaluated 0.3. Check that only one schedule triggers this build, or that runs honour `Lock:`.
