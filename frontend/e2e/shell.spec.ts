@@ -42,7 +42,9 @@ function mainHeading(page: Page) {
   return page.getByRole('main').getByRole('heading', { level: 1 })
 }
 
+// Each press depends on where the previous one left focus, so the awaits are sequential.
 async function tabUntilFocused(page: Page, name: string, maxPresses = 40) {
+  /* oxlint-disable no-await-in-loop */
   for (let i = 0; i < maxPresses; i += 1) {
     await page.keyboard.press('Tab')
     const focused = await page.evaluate(() => {
@@ -51,6 +53,7 @@ async function tabUntilFocused(page: Page, name: string, maxPresses = 40) {
     })
     if (focused === name) return
   }
+  /* oxlint-enable no-await-in-loop */
   throw new Error(`Could not reach "${name}" with Tab`)
 }
 
@@ -74,19 +77,18 @@ test.describe('routes', () => {
 test.describe('keyboard navigation (desktop)', () => {
   test.skip(({ isMobile }) => isMobile, 'sidebar navigation is the desktop layout')
 
-  test('every sidebar destination is reachable with Tab and Enter, and focus moves to its heading', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 })
-    for (const [name, path, heading] of SIDEBAR) {
+  for (const [name, path, heading] of SIDEBAR) {
+    test(`sidebar "${name}" is reachable with Tab and Enter, and focus moves to its heading`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 })
       await page.goto('/settings')
       await expect(mainHeading(page)).toHaveText('Settings')
-      await page.locator('body').focus()
       await tabUntilFocused(page, name)
       await page.keyboard.press('Enter')
       await expect(page).toHaveURL(new RegExp(`${path}$`))
       await expect(mainHeading(page)).toHaveText(heading)
       await expect(mainHeading(page)).toBeFocused()
-    }
-  })
+    })
+  }
 
   test('the user menu opens by keyboard and leads to Settings', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
@@ -134,6 +136,7 @@ test.describe('keyboard navigation (desktop)', () => {
     await page.getByRole('link', { name: 'Sign in' }).first().focus()
     await page.keyboard.press('Enter')
     await expect(mainHeading(page)).toHaveText('Sign in')
+    await expect(mainHeading(page)).toBeFocused()
     await page.getByRole('link', { name: 'Forgot password?' }).focus()
     await page.keyboard.press('Enter')
     await expect(mainHeading(page)).toHaveText('Reset your password')
@@ -174,7 +177,7 @@ test.describe('layout at each breakpoint (section 4.1)', () => {
     await toggle.click()
     await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toHaveAttribute('aria-expanded', 'true')
     await expect.poll(async () => (await sidebar.boundingBox())?.width ?? 0).toBeGreaterThan(200)
-    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Policies' })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Policies', exact: true })).toBeVisible()
   })
 
   test('lg (1024–1439 px): sidebar and main, the sidebar collapses to a 64 px rail', async ({ page }) => {
@@ -236,11 +239,11 @@ test.describe('mobile tab bar', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/home')
     const tabs = page.getByRole('navigation', { name: 'Tabs' })
-    await expect(tabs.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
-    await tabs.getByRole('link', { name: 'Tools' }).click()
+    await expect(tabs.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+    await tabs.getByRole('link', { name: 'Tools', exact: true }).click()
     await expect(page).toHaveURL(/\/tools\/claim$/)
-    await expect(tabs.getByRole('link', { name: 'Tools' })).toHaveAttribute('aria-current', 'page')
-    await tabs.getByRole('link', { name: 'Me' }).click()
+    await expect(tabs.getByRole('link', { name: 'Tools', exact: true })).toHaveAttribute('aria-current', 'page')
+    await tabs.getByRole('link', { name: 'Me', exact: true }).click()
     await expect(mainHeading(page)).toHaveText('Settings')
     await expect(mainHeading(page)).toBeFocused()
   })
