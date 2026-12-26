@@ -1,9 +1,9 @@
 # Build progress
 
-Status: IN PROGRESS
-Lock: 2026-12-26T19:11Z
-Last run: 2026-12-26T18:57Z
-No-progress runs: 1
+Status: WAITING
+Lock:
+Last run: 2026-12-26T19:11Z
+No-progress runs: 2
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
 `DONE` (everything verified). A change to `WAITING` or `DONE` on `main` opens a notice issue.
@@ -54,6 +54,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-26 15:11 | 0.5, 0.6, 1.8 | 0.5 PASS (evaluator, evaluation 3). 0.6: deliberate red runs shown and reverted (7f3d428/4f372e7 failing test, 52c7975/8fb47c6 bundle budget); PASS (evaluator). 1.8 built (migration 0004, policies API, ADR 0007); evaluation 1 FAIL (forged cursor 500, answers kept after policy delete), fixed; evaluation 2 FAIL (answer generated during a delete survived), fixed in 8387f87; attempts 1, re-evaluate next. Note: pushing 1.8's failing acceptance tests ahead of the code made main red once (b6df462). |
 | 2026-12-26 16:10 | 1.8, 1.9 | 1.8 PASS (evaluator, evaluation 3, at cfb60f6); its minor cap-message finding fixed in 1f73185. 1.9 built (acceptance tests 1713d57, migration 0005, direct upload with signed PUT links, storage simulator at /_sim/storage, ADR 0008; the API no longer accepts file bytes). Evaluation 1 FAIL (checked file could be overwritten through the still-valid link; failed uploads held slots), fixed; evaluation 2 FAIL (lost complete response deleted a kept policy; one unreadable extra document lifted the cap; lost creates held slots), fixed in d7a5fcf/20ef63f, CI green; attempts 1, re-evaluate next. |
 | 2026-12-26 18:10 | 1.9 | 1.9 evaluation 3 FAIL (a lost complete response, then a different file, renamed, reused or deleted the kept policy; a storage error cleaning up left a kept document unqueued), fixed in aaeb567/f49e406 (plus purge by prefix); evaluation 4 FAIL (complete read an upload of any size into memory; a stalled upload never timed out), fixed in 9e5fb9e and its parents, CI green, not re-evaluated. Second failed evaluation this run: attempts 2. No other feature workable (all depend on 1.9). A 1.10 draft built off main was not kept (design in its notes). |
+| 2026-12-26 19:10 | 1.9 | 1.9 blocked (attempts 2, the owner hadn't reset it). init.sh green. Every other MVP feature depends on 1.9, so nothing could be worked on: Status WAITING. |
 
 ## Blockers
 
@@ -63,3 +64,6 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 - 2026-12-26: 1.9 (direct upload) has failed in two runs (attempts 2). By the build rules the next run marks it blocked, and every
   remaining MVP feature depends on it, so the build then stalls. Every finding so far is fixed (latest at 9e5fb9e, CI green) and
   only needs a fresh evaluation. Owner: to let the build go on, reset 1.9's `attempts` to 1 (or clear `blocked`) before the next run.
+- 2026-12-26 19:10Z: 1.9 is now `blocked` and Status is WAITING, because every remaining MVP feature (1.10 to M.1) depends on it.
+  Owner: in features.json set 1.9 `attempts` to 1 and `blocked` to false, set Status back to `IN PROGRESS`, then resume the
+  schedule. The next run will re-evaluate 1.9, whose findings are all fixed at 9e5fb9e.
