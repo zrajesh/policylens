@@ -194,6 +194,46 @@ test.describe('layout at each breakpoint (section 4.1)', () => {
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Policies', exact: true })).toBeVisible()
   })
 
+  for (const { width, height } of [
+    { width: 844, height: 390 },
+    { width: 640, height: 400 },
+  ]) {
+    test(`on a short ${width}x${height} screen every rail link can be scrolled into view uncovered`, async ({ page }) => {
+      await page.setViewportSize({ width, height })
+      await page.goto('/home')
+      const area = page.locator('#sidebar-nav')
+      const links = area.getByRole('link')
+      const count = await links.count()
+      expect(count).toBeGreaterThan(3)
+      // Scrolled into view, each link sits wholly inside the sidebar's nav area, so nothing covers it.
+      // Sequential on purpose: each link is scrolled into view before it is measured.
+      /* oxlint-disable no-await-in-loop */
+      for (let i = 0; i < count; i += 1) {
+        const link = links.nth(i)
+        await link.scrollIntoViewIfNeeded()
+        const box = await link.boundingBox()
+        const bounds = await area.boundingBox()
+        if (!box || !bounds) throw new Error('missing box')
+        expect(box.y).toBeGreaterThanOrEqual(bounds.y - 1)
+        expect(box.y + box.height).toBeLessThanOrEqual(bounds.y + bounds.height + 1)
+      }
+      /* oxlint-enable no-await-in-loop */
+    })
+  }
+
+  test('rail tooltips show beside their link', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 900 })
+    await page.goto('/home')
+    const link = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Policies', exact: true })
+    await link.hover()
+    const tip = link.locator('span[aria-hidden="true"]').last()
+    await expect(tip).toHaveCSS('opacity', '1')
+    const linkBox = await link.boundingBox()
+    const tipBox = await tip.boundingBox()
+    expect(tipBox && linkBox && tipBox.x >= linkBox.x + linkBox.width).toBeTruthy()
+    expect(tipBox && linkBox && Math.abs(tipBox.y + tipBox.height / 2 - (linkBox.y + linkBox.height / 2)) < 2).toBeTruthy()
+  })
+
   test('lg (1024–1439 px): sidebar and main, the sidebar collapses to a 64 px rail', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/home')

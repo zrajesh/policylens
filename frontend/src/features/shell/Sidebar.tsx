@@ -42,7 +42,7 @@ export default function Sidebar({ expanded, onToggle }: SidebarProps) {
         </Link>
       </div>
 
-      <div id="sidebar-nav" className={`mt-4 flex min-h-0 flex-1 flex-col gap-5 ${expanded ? 'overflow-y-auto px-3' : 'px-2'}`}>
+      <div id="sidebar-nav" className={`mt-4 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto ${expanded ? 'px-3' : 'px-2'}`}>
         <nav aria-label="Main" className="flex flex-col gap-5">
           <ul className="flex flex-col gap-1">
             {MAIN_NAV.map((item) => (
