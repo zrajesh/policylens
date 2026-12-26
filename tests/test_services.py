@@ -245,7 +245,7 @@ async def test_a_question_run_reads_its_answer_from_the_owners_rows() -> None:
     answer_id = await conversations.add_answer(USER_A, next(iter(conversations.questions.values()))[1], answer)
     queue.state = RunState(status="Completed", output={"message_id": str(answer_id)})
     state = await service.run_state(mine, "01JABCDEFGHJKM")
-    assert state == RunState(status="Completed", output=answer.model_dump())
+    assert state == RunState(status="Completed", output=answer.model_dump(exclude={"policy_ids"}))
     # A run that names an answer the caller doesn't own reads as not found.
     other_id = await conversations.add_answer(USER_B, next(iter(conversations.questions.values()))[1], answer)
     queue.state = RunState(status="Completed", output={"message_id": str(other_id)})

@@ -72,6 +72,7 @@ class RagService:
         vector = (await self._embedder.embed([question]))[0]
         contexts: list[str] = []
         sources: list[str] = []
+        policy_ids: list[uuid.UUID] = []
         for payload in await self._store.search(vector, top_k, user_id=user_id, policy_id=policy_id):
             text = payload.get("text") or ""
             if not text:
@@ -80,11 +81,17 @@ class RagService:
             source = payload.get("source") or ""
             if source and source not in sources:
                 sources.append(source)
-        return SearchResult(contexts=contexts, sources=sources)
+            try:
+                policy_id_of = uuid.UUID(str(payload.get("policy_id")))
+            except ValueError:
+                continue
+            if policy_id_of not in policy_ids:
+                policy_ids.append(policy_id_of)
+        return SearchResult(contexts=contexts, sources=sources, policy_ids=policy_ids)
 
     async def answer(self, question: str, found: SearchResult) -> Answer:
         text = await self._llm.complete(build_messages(question, found.contexts), max_tokens=1024, temperature=0.2)
-        return Answer(answer=text, sources=found.sources, num_contexts=len(found.contexts))
+        return Answer(answer=text, sources=found.sources, num_contexts=len(found.contexts), policy_ids=found.policy_ids)
 
     async def ask(self, question: str, top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None) -> Answer:
         """Search the user's own chunks, then answer. If a provider is down or too slow, reply with the
@@ -97,5 +104,9 @@ class RagService:
             return await self.answer(question, found)
         except UpstreamUnavailable:
             return Answer(
-                answer=FALLBACK_ANSWER, sources=found.sources, num_contexts=len(found.contexts), degraded=True
+                answer=FALLBACK_ANSWER,
+                sources=found.sources,
+                num_contexts=len(found.contexts),
+                degraded=True,
+                policy_ids=found.policy_ids,
             )

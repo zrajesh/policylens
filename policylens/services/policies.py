@@ -10,7 +10,7 @@ import json
 import logging
 import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from policylens.domain.errors import NotFound, ValidationFailed
 from policylens.domain.models import AnonymousSession, PageKey, PolicyPage, PolicyView
@@ -25,7 +25,12 @@ PAGE_MAX = 100
 CURSOR_MAX = 200
 POLICY_NOT_FOUND = "We couldn't find that policy."
 BAD_CURSOR = "This page link is no longer valid. Start again from the first page."
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
+# Control characters, and the invisible ones that can disguise a name: zero-width, bidi controls, BOM.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+")
+_CURSOR = re.compile(r"[A-Za-z0-9_-]+")
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
+_LATEST = datetime(9000, 1, 1, tzinfo=UTC)
 
 
 def clean_name(raw: str) -> str:
@@ -46,23 +51,38 @@ def encode_cursor(key: PageKey) -> str:
 
 def decode_cursor(cursor: str) -> PageKey:
     """Raises ValidationFailed for anything encode_cursor did not make."""
-    if len(cursor) > CURSOR_MAX:
+    if len(cursor) > CURSOR_MAX or not _CURSOR.fullmatch(cursor):
         raise ValidationFailed(BAD_CURSOR)
     try:
-        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
-        created_at, key_id = json.loads(raw)
-        key = PageKey(created_at=datetime.fromisoformat(created_at), id=uuid.UUID(key_id))
-    except (binascii.Error, ValueError, TypeError):
+        decoded = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+    except (binascii.Error, ValueError):
         raise ValidationFailed(BAD_CURSOR) from None
-    if key.created_at.tzinfo is None:
+    if not (isinstance(decoded, list) and len(decoded) == 2 and all(isinstance(v, str) for v in decoded)):
+        raise ValidationFailed(BAD_CURSOR)
+    created_at, key_id = decoded
+    try:
+        at = datetime.fromisoformat(created_at)
+        key = PageKey(created_at=at, id=canonical_uuid(key_id))
+    except ValueError:
+        raise ValidationFailed(BAD_CURSOR) from None
+    # Only times a policy could have been created at: aware, and well inside what Postgres stores.
+    if at.tzinfo is None or not (_EARLIEST <= at <= _LATEST):
         raise ValidationFailed(BAD_CURSOR)
     return key
+
+
+def canonical_uuid(raw: str) -> uuid.UUID:
+    """A UUID in its one canonical spelling (lowercase, dashed). Raises ValueError for anything else,
+    so a resource has exactly one URL."""
+    if not _UUID.fullmatch(raw):
+        raise ValueError("not a canonical uuid")
+    return uuid.UUID(raw)
 
 
 def parse_policy_id(raw: str) -> uuid.UUID:
     """A malformed id is answered like an unknown one."""
     try:
-        return uuid.UUID(raw)
+        return canonical_uuid(raw)
     except ValueError:
         raise NotFound(POLICY_NOT_FOUND) from None
 

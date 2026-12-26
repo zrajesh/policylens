@@ -152,13 +152,41 @@ class SqlPolicyLibrary:
 
     async def delete(self, user_id: uuid.UUID, policy_id: uuid.UUID, *, request_id: str | None) -> bool:
         async with self._sessions.begin() as s:
-            deleted = await s.scalar(
-                delete(Policy).where(Policy.id == policy_id, Policy.user_id == user_id).returning(Policy.id)
+            owned_policy = await s.scalar(
+                select(Policy.id).where(Policy.id == policy_id, Policy.user_id == user_id).with_for_update()
             )
-            if deleted is None:
+            if owned_policy is None:
                 return False
+            # Nothing built from the policy stays readable. Its own conversations go first (their messages
+            # cascade): once the policy row is gone the foreign key would set their policy_id to null.
+            await s.execute(
+                delete(Conversation).where(Conversation.policy_id == policy_id, Conversation.user_id == user_id)
+            )
+            await _delete_answers_citing(s, user_id, policy_id)
+            await s.execute(delete(Policy).where(Policy.id == policy_id, Policy.user_id == user_id))
             await _audit(s, user_id, "policy.delete", policy_id, request_id)
         return True
+
+
+async def _delete_answers_citing(s: AsyncSession, user_id: uuid.UUID, policy_id: uuid.UUID) -> None:
+    """Delete the user's answers that drew on the policy, and the questions they replied to."""
+    owned = select(Conversation.id).where(Conversation.user_id == user_id)
+    replied_to = (
+        await s.execute(
+            delete(Message)
+            .where(
+                Message.conversation_id.in_(owned),
+                Message.role == "assistant",
+                Message.answer_json["policy_ids"].contains([str(policy_id)]),
+            )
+            .returning(Message.answer_json["reply_to"].astext)
+        )
+    ).scalars()
+    questions = [uuid.UUID(q) for q in replied_to if q]
+    if questions:
+        await s.execute(
+            delete(Message).where(Message.id.in_(questions), Message.conversation_id.in_(owned), Message.role == "user")
+        )
 
 
 class SqlPolicyRepository:
@@ -349,6 +377,7 @@ class SqlConversationRepository:
             "sources": answer.sources,
             "num_contexts": answer.num_contexts,
             "degraded": answer.degraded,
+            "policy_ids": [str(p) for p in answer.policy_ids],
         }
         async with self._sessions.begin() as s:
             owned = await s.scalar(
@@ -383,4 +412,5 @@ class SqlConversationRepository:
             sources=list(details.get("sources") or []),
             num_contexts=int(details.get("num_contexts") or 0),
             degraded=bool(details.get("degraded")),
+            policy_ids=[uuid.UUID(p) for p in details.get("policy_ids") or []],
         )

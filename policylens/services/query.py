@@ -60,5 +60,5 @@ class QueryService:
             answer = await self._conversations.answer(session.user_id, message_id)
             if answer is None:
                 raise NotFound(RUN_NOT_FOUND)
-            return RunState(status=state.status, output=answer.model_dump())
+            return RunState(status=state.status, output=answer.model_dump(exclude={"policy_ids"}))
         return state

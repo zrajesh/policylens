@@ -27,6 +27,8 @@ class IndexResult(BaseModel):
 class SearchResult(BaseModel):
     contexts: list[str]
     sources: list[str]
+    # The policies the contexts came from, so deleting a policy can find the answers built from it.
+    policy_ids: list[uuid.UUID] = []
 
 
 class Answer(BaseModel):
@@ -35,6 +37,8 @@ class Answer(BaseModel):
     num_contexts: int
     # True when a provider failed and this is the fallback reply instead of a real answer.
     degraded: bool = False
+    # Stored with the answer, never shown: deleting one of these policies deletes the answer too.
+    policy_ids: list[uuid.UUID] = []
 
 
 class RunState(BaseModel):
