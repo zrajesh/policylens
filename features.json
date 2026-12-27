@@ -417,12 +417,12 @@
         "Failed documents show the reason and Retry works",
         "Library shows loading, empty, error with retry, data and refetching states"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Evaluator PASS (evaluation 2, 2026-12-27, CI green at 29438e3): stages stream live over SSE without a reload (Waiting to be read → Checking the file → Reading pages → Finding sections → Ready), with reconnect; failures show the reason; library and panel Retry re-read the same document with no duplicate policy; loading, empty, error with Retry, data and refetching work on desktop and mobile in both themes, axe clean; 401/404/403 checks hold.",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Acceptance tests 92c13ee (failed: no route), code 2da44ec, ADR 0011. Evaluation 1 FAIL (the panel Retry re-uploaded the file as a new policy), fixed in f230328. Evaluation 2 PASS. Minors to hardening.md.",
       "mvp": true,
       "deferred": false
     },

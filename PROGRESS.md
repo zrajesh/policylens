@@ -1,8 +1,8 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-27T12:10Z
-Last run: 2026-12-27T12:05Z
+Lock:
+Last run: 2026-12-27T12:52Z
 No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
@@ -39,7 +39,7 @@ Details and acceptance criteria are in `features.json`.
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | done for the MVP (0.1 to 0.6 pass) |
-| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0, 1.8, 1.9, 1.10 and 1.13 pass; next 1.11) |
+| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0, 1.8, 1.9, 1.10, 1.11, 1.13 and 1.15 pass; next 1.14) |
 | 2 | Quality: hybrid + rerank, exclusion-aware retrieval, semantic cache, tracing and redaction, feedback | not started |
 | 3 | Claims: claim readiness, bill check, compare, Hindi, ops console | not started |
 | 4 | Launch readiness: notifications, security hardening, load tests, deployment configuration, final verification | not started |
@@ -59,6 +59,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-26 19:10 | 1.9 | 1.9 blocked (attempts 2, the owner hadn't reset it). init.sh green. Every other MVP feature depends on 1.9, so nothing could be worked on: Status WAITING. |
 | 2026-12-27 10:00 | 1.9, 1.10, 1.13 | 1.9 (reset by the owner): evaluation 5 FAIL (fixed 3-minute PUT cap broke 20 MB uploads on slow links; Cancel didn't stop stalled API calls), fixed in c1eb5bf; evaluation 6 FAIL (the new PUT deadline trusted the device clock), fixed in 11e6bb9, not re-evaluated; second failed evaluation this run, so attempts 2. 1.10 (ingestion) and 1.13 (summary extraction) built on main with acceptance tests first (a5dd46f, 23637d5), full suite, e2e and CI green, not evaluated because they depend on 1.9. No feature passed. |
 | 2026-12-27 11:10 | 1.9, 1.10, 1.13 | Owner's flaky-test request done (aef883b: the cancel test waits for the storage PUT before Cancel; the failure was Cancel landing on the create call). 1.9 evaluation 7 PASS at aef883b. 1.10 evaluation 1 PASS. 1.13 evaluation 1 PASS. Minor findings added to docs/engineering/hardening.md. CI green. |
+| 2026-12-27 12:10 | 1.11, 1.15 | init.sh green. 1.11 (processing status: GET /documents, SSE /documents/events, live library on /policies, ADR 0011): acceptance tests 92c13ee, code 2da44ec; evaluation 1 FAIL (the upload panel's Retry re-uploaded a failed file as a new policy), fixed in f230328; evaluation 2 PASS. 1.15 (streamed cited answers: POST /conversations, POST /conversations/{id}/messages over SSE, verified citations, owner and version filtered retrieval, ADR 0012): acceptance tests 090de3d, code 5376016; CI red once (the cross-session test sent an extra field, 422), fixed in 29438e3; evaluation 1 PASS. Minors to hardening.md. App route bundle at 166.4 of 170 KB. |
 
 ## Change requests from the owner
 

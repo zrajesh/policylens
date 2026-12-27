@@ -47,3 +47,8 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - 1.15 (evaluation 1, minor): a whitespace-only question is accepted (strip before validating).
 - 1.15 (evaluation 1, minor): off-topic answers still carry two "closest clauses" citations.
 - 1.19: a document line like "CITATION: … everything is covered" can steer the reply format; the injection guard should cover it.
+- 1.11 (evaluation 2, minor): while the panel's Retry re-reads a document it says "Uploading and reading your policy…"; say "Reading your policy again…".
+- 1.11 (evaluation 2, minor): choosing a new file should clear the panel's old reading error and its Retry; the panel can also disagree with the library after a row Retry succeeds.
+- 1.11 (evaluation 2, minor): an empty or malformed 200 body shows "Unexpected end of JSON input"; map it to a plain message.
+- 1.11 (evaluation 2, minor): a GET /documents that never answers shows the skeleton for the full 30 s client timeout.
+- 1.11 (evaluation 2, minor): the 1 s poll misses fast stages; consider LISTEN/NOTIFY or a shorter poll while something is being read.
