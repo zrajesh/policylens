@@ -393,12 +393,12 @@
         "Re-running ingestion for the same document creates no duplicates",
         "A parser failure ends in failed with a reason and can be retried"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Evaluator PASS (evaluation 1, 2026-12-27, CI green): a synthetic 40-page policy reached ready with 70 chunks, each carrying user_id, policy_id, document_id, version, section, clause_id and pages; no chunk crosses a section; re-runs keep the same point ids; parser and index failures end in failed with a reason and Retry reaches ready; retries scoped to the session.",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "Built on main ahead of 1.9 passing (2026-12-27): acceptance tests a5dd46f (failed at that commit, 7 of 8), code 9f94741, ADR 0009, migration 0006 (documents.error_reason). Scan, parse, section/clause structure, 300-800 token chunks never across a section, tables whole, context line and glossary terms per chunk, ids uuid5(document, position), delete-then-upsert, failures with reasons (unsafe not retryable), POST /documents/{id}/retry, Inngest concurrency 1 per document, rate limit on ingest_key, 15-minute timeout with on_failure. Full suite and e2e green; not evaluated, since it depends on 1.9.",
+      "notes": "Built on main ahead of 1.9 passing (2026-12-27): acceptance tests a5dd46f (failed at that commit, 7 of 8), code 9f94741, ADR 0009, migration 0006 (documents.error_reason). Scan, parse, section/clause structure, 300-800 token chunks never across a section, tables whole, context line and glossary terms per chunk, ids uuid5(document, position), delete-then-upsert, failures with reasons (unsafe not retryable), POST /documents/{id}/retry, Inngest concurrency 1 per document, rate limit on ingest_key, 15-minute timeout with on_failure. Full suite and e2e green; not evaluated, since it depends on 1.9. | Evaluation 1 PASS (2026-12-27). Minors to hardening.md.",
       "mvp": true,
       "deferred": false
     },
