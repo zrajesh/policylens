@@ -71,3 +71,6 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - In a new conversation, a broken (lost or failed) turn followed by a successful one is dropped from the screen on the move to /ask/:id (the question stays in the history, unanswered).
 - Not yet built from UI_DESIGN 5.6/7: inline citation markers ①②③, 120 ms word fade-in, early verdict (the API sends it with the answer), auto-scroll with "Jump to latest", a pinned composer, the Unclear "call your insurer" prompt with the policy number, thumbs/copy footer, the conversation list region at ≥1440 px.
 - The top bar policy switcher and the sidebar's recent conversations don't follow the conversation yet.
+- 1.17 (evaluation 2, minor): after the move from /ask to /ask/:id, useRouteFocus moves focus to the H1, so the composer loses focus after the first answer.
+- 1.17 (evaluation 2, minor): pressing Retry on a lost or failed turn drops focus to <body> (the button unmounts); move it to the composer or the new turn.
+- 1.17 (evaluation 2, minor): a stopped first turn in a new conversation disappears on the move to /ask/:id (same cause as the dropped broken turn above).

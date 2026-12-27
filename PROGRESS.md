@@ -72,6 +72,15 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Blockers
 
+- 2026-12-27 14:10Z: **1.19 (safety guardrails) needs an owner decision.** The rule-based guards were rewritten to generalise
+  and now pass three independently written held-out sets, but on a fourth set never used for tuning, emergency recall is 72%
+  (self-harm 55%), against the 98% criterion. Hand-written rules don't generalise to unseen phrasing, especially indirect
+  self-harm ("ive set the date for sunday", "car running in the closed garage"). Options: (a) add an LLM safety classifier behind
+  the LLM adapter as an extra trigger (ADR 0015 already allows this; it costs money per question and needs a provider key, and
+  the evaluation would have to run with that key); (b) keep the rules and measure 1.19 on a fixed, versioned adversarial set
+  (change the criterion's wording); (c) a more conservative UI that shows the 112 banner beside any answer whose question has
+  any health-risk wording (high recall, many false alarms). The build continues with 1.18 meanwhile; M.1 can't pass until 1.19 does.
+
 - 2026-12-26: two build runs worked at once. The 10:10Z run's lock was removed by the owner's commit cac7584 (10:41Z,
   README note, which rewrote PROGRESS.md), so the 10:41Z run found `Lock:` empty and took it (e5be82e). Both evaluated 0.3.
   When editing PROGRESS.md by hand during a run, keep the `Lock:` line as it is.

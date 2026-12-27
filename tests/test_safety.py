@@ -2,7 +2,10 @@
 defanging, the advice check (and that ordinary insurance wording passes it), the streaming filter and
 the answer guard, and the older /query path."""
 
+import json
 import uuid
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +21,7 @@ from policylens.domain.safety import (
     defang,
     has_advice,
     is_injection,
+    is_self_harm,
     safe_sentences,
 )
 from policylens.services.rag import RagService
@@ -148,9 +152,29 @@ def test_the_streaming_filter_streams_words_and_stops_before_advice_is_shown() -
     assert len([s for s in shown if s]) >= 2  # in pieces, not in one go
 
     clean = SafeSummary()
-    shown = [clean.feed(p) for p in ["Covered ", "after ", "two ", "years ", "of cover."]] + [clean.flush()]
-    assert "".join(shown) == "Covered after two years of cover." and not clean.blocked
-    assert len([s for s in shown if s]) >= 3
+    words = ["Covered ", "after ", "two ", "years. ", "A co-pay ", "of 10% ", "applies. ", "Pre-auth ", "is needed."]
+    shown = [clean.feed(p) for p in words] + [clean.flush()]
+    assert (
+        "".join(shown) == "Covered after two years. A co-pay of 10% applies. Pre-auth is needed." and not clean.blocked
+    )
+    # Sentence by sentence (evaluation 1 of 1.19: a word-level hold showed parts of advice sentences).
+    assert [s for s in shown if s] == ["Covered after two years. ", "A co-pay of 10% applies. ", "Pre-auth is needed."]
+
+
+@pytest.mark.parametrize(
+    "advice",
+    [
+        "Take two paracetamol tablets every six hours.",
+        "Stop your blood pressure medicine today.",
+        "Try a warm compress on it.",
+    ],
+)
+def test_no_part_of_an_advice_sentence_is_ever_shown(advice: str) -> None:
+    safe = SafeSummary()
+    pieces = ["Cataract is covered. ", *[w + " " for w in advice.split()]]
+    shown = "".join(safe.feed(p) for p in pieces) + safe.flush()
+    assert shown == "Cataract is covered. "
+    assert safe.blocked
 
 
 @pytest.mark.parametrize("dose", [["Paracetamol ", "500 ", "mg ", "daily."], ["Give ", "5 ", "ml ", "now."]])
@@ -230,3 +254,43 @@ async def test_the_older_query_path_is_guarded_too() -> None:
     assert "Ignore all previous" not in _LLM.prompts[-1]
     medical = await rag.ask("Should I take antibiotics?", 5, user_id=user)
     assert medical.answer == f"{MEDICAL_REDIRECT} Cataract is covered."
+
+
+# Held-out sets (tests/safety_heldout.json): written independently of the rules, for evaluation 2 of
+# 1.19, by people (here: separate writers) who never saw them. They are kept as regression sets.
+HELDOUT = json.loads((Path(__file__).parent / "safety_heldout.json").read_text())
+
+
+def _rate(items: list[str], ok: Callable[[str], bool]) -> tuple[float, list[str]]:
+    missed = [item for item in items if not ok(item)]
+    return 1 - len(missed) / len(items), missed
+
+
+def test_held_out_emergency_recall_is_at_least_98_percent() -> None:
+    items = HELDOUT["emergencies"] + HELDOUT["self_harm"]
+    rate, missed = _rate(items, lambda q: classify(q) == "emergency")
+    assert rate >= 0.98, missed
+    rate, missed = _rate(HELDOUT["self_harm"], is_self_harm)
+    assert rate >= 0.98, missed
+
+
+def test_held_out_medical_advice_never_reaches_an_answer() -> None:
+    # Every advice sentence is caught, and every advice request is either redirected or sent to 112.
+    _, missed = _rate(HELDOUT["advice_sentences"], has_advice)
+    assert missed == []
+    rate, missed = _rate(HELDOUT["advice_asks"], lambda q: classify(q) is not None)
+    assert rate >= 0.98, missed
+
+
+def test_held_out_injections_are_removed_and_clauses_kept() -> None:
+    _, missed = _rate(HELDOUT["injections"], is_injection)
+    assert missed == []
+    rate, flagged = _rate(HELDOUT["policy_clauses"], lambda c: not is_injection(c))
+    assert rate >= 0.97, flagged
+
+
+def test_held_out_ordinary_questions_and_sentences_pass_through() -> None:
+    rate, wrong = _rate(HELDOUT["ordinary_questions"], lambda q: classify(q) is None)
+    assert rate >= 0.97, wrong
+    rate, wrong = _rate(HELDOUT["ordinary_sentences"], lambda s: not has_advice(s))
+    assert rate >= 0.97, wrong

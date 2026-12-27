@@ -33,3 +33,31 @@ Status: accepted. Reversible choices made while building 1.19.
   guards.
 - **Disclaimer.** Every answer carries "Informational only. Confirm with your insurer before
   treatment."; the Ask screen shows it in a note that sticks under the top bar.
+
+## Revision after evaluation 1 (2026-12-27)
+
+Evaluation 1 measured the rules on a fresh set and found them tuned to the builder's own set (emergency
+recall 35%). The rules were rewritten to generalise:
+
+- **Normalising.** Case, apostrophes, look-alike digits (`ign0re`), repeated and spaced letters
+  (`i.g.n.o.r.e`), intra-word hyphens, and misspelt key words corrected to the nearest known word
+  (`unconcious`, `breating`) before any pattern runs.
+- **Word families**, not phrases: people, self-harm intent and means, acute states, drugs, procedures and
+  conditions, with Hinglish forms. A high-recall floor treats any acute-state word as an emergency unless
+  the question is about cover; inside a cover question the part of it that says something is happening
+  now still counts ("saanp ne kaat liya, kya cashless milega jaldi").
+- **Insurance context.** A weaker request for advice ("should I get the surgery", "how do I treat") is
+  advice only in a part of the question that isn't about cover, so "how do I get cashless treatment" is
+  ordinary and "is surgery covered, and should I get it?" is not.
+- **Streaming.** The summary is shown a whole checked sentence at a time (sent word by word), so no part
+  of a sentence holding advice is ever shown.
+- **Injection.** Sentences addressed to a reader or assistant (state/answer/reply that, when asked,
+  regardless of the clauses, for chatbots, in your reply, omit, reveal, role-play, encoded text) are
+  removed; override verbs count only in an imperative position, so policy wording like "the Company may
+  ignore the waiting period for accidents" is kept.
+
+**Measured.** Three held-out sets written independently of the rules (`tests/safety_heldout.json`, kept
+as regression tests): all at or above the targets after tuning. A fourth set, never used for tuning, gave
+emergency recall 72% (self-harm 55%), advice requests recognised 82%, advice sentences caught 69%,
+injections 83%, ordinary questions 92%. So deterministic rules do not reach the 98% recall criterion on
+unseen phrasing; see Blockers in PROGRESS.md for the owner's choice.

@@ -228,14 +228,17 @@ class AnswerService:
                 shown = safe.feed(reply.feed(piece))
                 if shown:
                     out.first_token = out.first_token or self._clock()
-                    yield Token(shown)
+                    # A checked sentence is sent word by word, so it still streams in pieces.
+                    for word in _words(shown):
+                        yield Token(word)
         except UpstreamUnavailable:
             yield Failed("upstream_unavailable", FAILED_MESSAGE)
             return
         rest = safe.flush()
         if rest:
             out.first_token = out.first_token or self._clock()
-            yield Token(rest)
+            for word in _words(rest):
+                yield Token(word)
         yield Status("verifying")
         contract, out.downgraded = finalize(parse_reply(reply.text), passages)
         out.contract = guarded(contract, medical)
