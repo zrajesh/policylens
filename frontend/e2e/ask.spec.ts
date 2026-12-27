@@ -60,6 +60,8 @@ test('a new conversation shows the empty state, and an answer streams in with a 
   await expect(citations).toContainText('Cosmetic treatment')
   await expect(citations).toContainText('Exclusions')
   await expect(page).toHaveURL(/\/ask\/[0-9a-f-]{36}$/)
+  // The first answer is announced, and still is once the conversation is at its own address.
+  await expect(page.getByTestId('answer-announcer')).toHaveText(/^Not covered\. /)
   await expect(page.getByRole('note', { name: 'Disclaimer' })).toBeInViewport()
   await axe(page)
 

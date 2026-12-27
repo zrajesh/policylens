@@ -12,6 +12,7 @@ import EmergencyBanner from './EmergencyBanner'
 import PolicyChip from './PolicyChip'
 import Transcript from './Transcript'
 import useConversation from './useConversation'
+import { announce as setAnnouncement } from './announcer'
 import { verdictLabel } from './VerdictBadge'
 
 const NO_DOCUMENTS: LibraryDocument[] = []
@@ -82,7 +83,15 @@ function Conversation({ conversationId, onAnnounce }: { conversationId: string |
 
   function sendNow(question: string): boolean {
     onAnnounce('')
-    return ask(question)
+    const sent = ask(question)
+    // A chip that started it is disabled now: the composer keeps the keyboard's place.
+    inputRef.current?.focus()
+    return sent
+  }
+
+  function stopNow() {
+    stop()
+    inputRef.current?.focus()
   }
 
   const { isPending, isFetching, error, refetch } = history
@@ -103,7 +112,7 @@ function Conversation({ conversationId, onAnnounce }: { conversationId: string |
         refreshing={isFetching && !isPending}
         onFollowUp={sendNow}
         onRetry={retry}
-        onStop={stop}
+        onStop={stopNow}
       />
     )
   }
@@ -132,17 +141,12 @@ function Conversation({ conversationId, onAnnounce }: { conversationId: string |
 /** /ask (a new conversation) and /ask/$conversationId (a saved one), loaded on demand. */
 export default function AskScreen() {
   const { conversationId } = useParams({ strict: false }) as { conversationId?: string }
-  // Outside the conversation, so an answer is still announced when the conversation opens at its address.
-  const [announcement, setAnnouncement] = useState('')
   return (
     <>
       <Disclaimer />
       <div className="mt-4">
         <Page title="Ask about your policy">
           <Conversation key={conversationId ?? 'new'} conversationId={conversationId ?? null} onAnnounce={setAnnouncement} />
-          <div data-testid="answer-announcer" aria-live="polite" className="sr-only">
-            {announcement}
-          </div>
         </Page>
       </div>
     </>

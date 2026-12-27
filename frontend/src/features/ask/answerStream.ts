@@ -82,7 +82,7 @@ async function open(conversationId: string, question: string, signal: AbortSigna
     if (!res.ok) {
       const { status, headers } = res
       const { error = {} } = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string; request_id?: string | null } }
-      const { code = 'error', message = `Request failed (${status})`, request_id: requestId = null } = error
+      const { code = 'error', message = 'Something went wrong on our side. Try again in a moment.', request_id: requestId = null } = error
       throw new ApiError(message, status, code, requestId ?? headers.get('X-Request-ID'))
     }
     return res

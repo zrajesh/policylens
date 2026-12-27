@@ -16,6 +16,7 @@ import { errorEnvelope } from '@/mocks/handlers'
 import { server } from '@/mocks/server'
 import { policy } from '@/test/policyFixtures'
 import { testQueryClient } from '@/test/render'
+import AnswerAnnouncer from './announcer'
 import AskScreen from './AskScreen'
 
 const POLICY = policy({ id: 'policy-1', name: 'arogya-shield', plan_name: 'Arogya Shield Gold' })
@@ -120,7 +121,15 @@ function message(role: 'user' | 'assistant', content: string, answer: unknown = 
 
 // /ask and /ask/$conversationId both show the Ask screen, as in the app.
 async function renderAsk(url: string) {
-  const rootRoute = createRootRoute({ component: Outlet })
+  // The shell holds the answer announcer above both Ask routes, as in the app.
+  const rootRoute = createRootRoute({
+    component: () => (
+      <>
+        <Outlet />
+        <AnswerAnnouncer />
+      </>
+    ),
+  })
   const routes = ['/ask', '/ask/$conversationId'].map((path) => createRoute({ getParentRoute: () => rootRoute, path, component: AskScreen }))
   const other = ['/home', '/policies', '/policies/$policyId'].map((path) =>
     createRoute({ getParentRoute: () => rootRoute, path, component: () => <h1>Route {path}</h1> }),
@@ -133,6 +142,12 @@ async function renderAsk(url: string) {
     </QueryClientProvider>,
   )
   return { router, client }
+}
+
+// A new conversation moves to its own address once its first answer is complete; wait for that, so
+// what is read next is what stays on screen.
+async function moved(router: { state: { location: { pathname: string } } }) {
+  await waitFor(() => expect(router.state.location.pathname).toBe('/ask/conv-1'))
 }
 
 async function askQuestion(text: string) {
@@ -181,7 +196,7 @@ describe('a new conversation', () => {
 describe('streaming an answer', () => {
   it('shows the question at once, the status line, the words as they arrive, then the whole answer', async () => {
     baseHandlers()
-    await renderAsk('/ask?policy=policy-1')
+    const { router } = await renderAsk('/ask?policy=policy-1')
     await askQuestion('Is cataract surgery covered?')
 
     // Optimistic: the question shows, the composer is cleared and keeps focus.
@@ -203,6 +218,7 @@ describe('streaming an answer', () => {
     expect(screen.queryByText('Reading your Exclusions and Waiting periods…')).not.toBeInTheDocument()
 
     finish()
+    await moved(router)
     const answer = await screen.findByRole('article', { name: 'Answer' })
     expect(await within(answer).findByText('Covered')).toBeVisible()
     expect(within(answer).getByText('Cataract surgery is covered up to ₹40,000 per eye.')).toBeVisible()
@@ -230,8 +246,12 @@ describe('streaming an answer', () => {
     push('token', { text: 'Cataract surgery is covered' })
     await screen.findByText(/Cataract surgery is covered/)
     expect(live).toBeEmptyDOMElement()
+    history([])
     finish()
-    await waitFor(() => expect(live).toHaveTextContent('Covered. Cataract surgery is covered up to ₹40,000 per eye.'))
+    // Read again each time: the region must be the one on screen after the move to /ask/conv-1.
+    await waitFor(() => expect(screen.getByTestId('answer-announcer')).toHaveTextContent('Covered. Cataract surgery is covered up to ₹40,000 per eye.'))
+    await screen.findByRole('article', { name: 'Answer' })
+    expect(screen.getByTestId('answer-announcer')).toHaveTextContent('Covered. Cataract surgery is covered up to ₹40,000 per eye.')
   })
 
   it('opens the conversation at its own address once the first answer is complete', async () => {
@@ -249,7 +269,7 @@ describe('streaming an answer', () => {
 describe('when an answer breaks', () => {
   it('a connection lost mid-stream keeps the partial answer, and Retry asks again', async () => {
     baseHandlers()
-    await renderAsk('/ask')
+    const { router } = await renderAsk('/ask')
     await askQuestion('Is cataract surgery covered?')
     push('token', { text: 'Cataract surgery is covered up to' })
     await screen.findByText(/Cataract surgery is covered up to/)
@@ -263,11 +283,12 @@ describe('when an answer breaks', () => {
     await userEvent.setup().click(within(transcript).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(asked).toEqual(['Is cataract surgery covered?', 'Is cataract surgery covered?']))
     finish()
+    await moved(router)
     const answer = await screen.findByRole('article', { name: 'Answer' })
     expect(within(answer).getByText('Covered')).toBeVisible()
     expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument()
     // The retried question is still asked once on screen.
-    expect(within(transcript).getAllByText('Is cataract surgery covered?')).toHaveLength(1)
+    expect(within(screen.getByRole('log', { name: 'Conversation' })).getAllByText('Is cataract surgery covered?')).toHaveLength(1)
   })
 
   it('a stream that ends without an answer is a lost connection too', async () => {
@@ -321,9 +342,10 @@ describe('when an answer breaks', () => {
 describe('follow-ups', () => {
   it('a follow-up chip sends its question in the same conversation', async () => {
     baseHandlers()
-    await renderAsk('/ask')
+    const { router } = await renderAsk('/ask')
     const user = await askQuestion('Is cataract surgery covered?')
     finish()
+    await moved(router)
     const chips = await screen.findByRole('group', { name: 'Follow-up questions' })
     await user.click(within(chips).getByRole('button', { name: 'Is there a co-pay on cataract surgery?' }))
     await waitFor(() => expect(asked).toEqual(['Is cataract surgery covered?', 'Is there a co-pay on cataract surgery?']))

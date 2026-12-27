@@ -1,5 +1,6 @@
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useCallback, useState } from 'react'
+import AnswerAnnouncer from '@/features/ask/announcer'
 import CommandPalette from './CommandPalette'
 import DocumentViewerPanel from './DocumentViewerPanel'
 import Sidebar from './Sidebar'
@@ -41,6 +42,7 @@ export default function AppShell() {
         </div>
       </div>
       <TabBar />
+      <AnswerAnnouncer />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
   )
