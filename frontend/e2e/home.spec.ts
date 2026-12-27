@@ -5,8 +5,10 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { policyPdf } from './policyPdf'
+import { settled } from './settled'
 import { uploadPolicy } from './upload'
 
+const noop = () => {}
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 const POLICIES = '/api/v1/policies'
 
@@ -65,7 +67,7 @@ test('Home shows a ready policy card with its key numbers, a heads-up that cites
 })
 
 test('Home shows a skeleton while policies load', async ({ page }) => {
-  let release: () => void = () => {}
+  let release = noop
   const held = new Promise<void>((resolve) => (release = resolve))
   await page.route((url) => url.pathname === POLICIES, async (route) => {
     await held
@@ -116,6 +118,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(page.getByRole('region', { name: 'Your policies' }).getByRole('link', { name: /Arogya Shield Gold/ })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Heads-up' })).toContainText('Renewal in 20 days')
     await noHorizontalOverflow(page)
+    await settled(page)
     const scan = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
     expect(scan.violations).toEqual([])
   })

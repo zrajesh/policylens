@@ -1,8 +1,7 @@
-import { createRootRouteWithContext, createRoute, createRouter, redirect } from '@tanstack/react-router'
+import { createRootRouteWithContext, createRoute, createRouter, lazyRouteComponent, redirect } from '@tanstack/react-router'
 import type { QueryClient } from '@tanstack/react-query'
-import AskPanel from '@/features/ask/AskPanel'
-import UploadPanel from '@/features/ingest/UploadPanel'
-import PolicyLibrary from '@/features/library/PolicyLibrary'
+import { MAX_QUESTION_LENGTH } from '@/features/ask/api'
+import { asPolicyTab } from '@/features/policy/policyTabs'
 import PrivacyNotice from '@/features/session/PrivacyNotice'
 import YourData from '@/features/session/YourData'
 import AppShell from '@/features/shell/AppShell'
@@ -24,6 +23,7 @@ const toHome = () => {
 }
 
 type RouterContext = { queryClient: QueryClient }
+
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: RootLayout,
@@ -117,41 +117,32 @@ const appRoutes = [
   createRoute({
     getParentRoute: () => appLayout,
     path: '/home',
-    component: () => (
-      <Page title="Home" description="Your policies and recent questions will appear here.">
-        <p className="flex flex-wrap gap-x-6">
-          <TextLink to="/policies">Add a policy</TextLink>
-          <TextLink to="/ask">Ask a question</TextLink>
-        </p>
-        <PrivacyNotice />
-      </Page>
-    ),
+    // Screens with real content load on demand (1.14), keeping the first app route within its budget.
+    component: lazyRouteComponent(() => import('@/features/home/HomeScreen')),
   }),
   createRoute({
     getParentRoute: () => appLayout,
     path: '/policies',
-    component: () => (
-      <Page title="Your policies" description="Add your policy PDF and ask anything about it.">
-        <UploadPanel />
-        <PolicyLibrary />
-      </Page>
-    ),
+    component: lazyRouteComponent(() => import('@/features/library/PoliciesScreen')),
   }),
   createRoute({
     getParentRoute: () => appLayout,
     path: '/policies/$policyId',
-    component: () => (
-      <Page title="Policy details" description="Overview, coverage, exclusions, waiting periods and documents for this policy." />
-    ),
+    validateSearch: (search: Record<string, unknown>): { tab?: string } => ({ tab: asPolicyTab(search.tab) }),
+    component: lazyRouteComponent(() => import('@/features/policy/PolicyDetailRoute')),
   }),
   createRoute({
     getParentRoute: () => appLayout,
     path: '/ask',
-    component: () => (
-      <Page title="Ask about your policy" description="Ask in plain words. Every answer shows the clause it comes from.">
-        <AskPanel />
-      </Page>
-    ),
+    // From the Home Ask bar: the question, and the policy it's about (used by the Ask screen, 1.17).
+    validateSearch: (search: Record<string, unknown>): { q?: string; policy?: string } => {
+      const { q, policy } = search
+      return {
+        q: typeof q === 'string' && q.trim() ? q.slice(0, MAX_QUESTION_LENGTH) : undefined,
+        policy: typeof policy === 'string' && policy ? policy : undefined,
+      }
+    },
+    component: lazyRouteComponent(() => import('@/features/ask/AskScreen')),
   }),
   createRoute({
     getParentRoute: () => appLayout,

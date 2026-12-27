@@ -5,8 +5,10 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { policyPdf } from './policyPdf'
+import { settled } from './settled'
 import { uploadPolicy } from './upload'
 
+const noop = () => {}
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 const CSRF = { 'X-Requested-With': 'policylens' }
 
@@ -36,7 +38,7 @@ test('the summary card shows each key number with a source that opens its clause
   await page.goto(`/policies/${id}`)
 
   await expect(page.getByRole('heading', { level: 1, name: 'Arogya Shield Gold' })).toBeVisible()
-  const header = page.getByRole('banner', { name: 'Policy' })
+  const header = page.getByRole('region', { name: 'Policy' })
   await expect(header).toContainText('Synthetic Health Insurance Ltd')
 
   const card = page.getByRole('region', { name: 'Summary' })
@@ -78,7 +80,7 @@ test('a field that needs review looks different from a confident one', async ({ 
 test('the summary shows a skeleton while it loads, and an error with a working Retry', async ({ page }) => {
   await openHome(page)
   const id = await readyPolicy(page)
-  let release: () => void = () => {}
+  let release = noop
   const held = new Promise<void>((resolve) => (release = resolve))
   // Fails until Retry is pressed (the app also retries by itself first).
   let failing = true
@@ -155,7 +157,7 @@ test('the policy can be renamed and deleted from its menu', async ({ page }) => 
   await name.fill('My family cover')
   await rename.getByRole('button', { name: 'Save' }).click()
   await expect(rename).toBeHidden()
-  await expect(page.getByRole('banner', { name: 'Policy' })).toContainText('My family cover')
+  await expect(page.getByRole('region', { name: 'Policy' })).toContainText('My family cover')
 
   await page.getByRole('button', { name: 'Policy actions' }).click()
   await page.getByRole('menuitem', { name: 'Delete' }).click()
@@ -181,7 +183,12 @@ for (const scheme of ['light', 'dark'] as const) {
     const width = page.viewportSize()?.width ?? 0
     expect(columns).toBe(width >= 640 ? (width >= 1024 ? 3 : 2) : 1)
     for (const tab of ['Overview', 'Exclusions', 'Documents']) {
+      // One tab after another: each scan reads the panel that is open.
+      // oxlint-disable-next-line no-await-in-loop
       await page.getByRole('tab', { name: tab }).click()
+      // oxlint-disable-next-line no-await-in-loop
+      await settled(page)
+      // oxlint-disable-next-line no-await-in-loop
       const scan = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
       expect(scan.violations).toEqual([])
     }

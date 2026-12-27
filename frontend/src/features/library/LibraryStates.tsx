@@ -49,10 +49,10 @@ export function LibraryError({ error, onRetry }: { error: unknown; onRetry: () =
 }
 
 // A div, not <progress>: an indeterminate native bar can't be given this slim sliding look in every browser.
-export function Refreshing() {
+export function Refreshing({ label = 'Updating your policies' }: { label?: string }) {
   return (
     // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
-    <div role="progressbar" aria-label="Updating your policies" className="refreshing h-0.5 w-full overflow-hidden rounded-full bg-primary-soft">
+    <div role="progressbar" aria-label={label} className="refreshing h-0.5 w-full overflow-hidden rounded-full bg-primary-soft">
       <span className="block h-full w-1/3 rounded-full bg-primary" />
     </div>
   )

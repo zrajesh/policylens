@@ -4,8 +4,8 @@ import AnswerView from './AnswerView'
 import { MAX_QUESTION_LENGTH } from './api'
 import useAsk from './useAsk'
 
-export default function AskPanel() {
-  const [question, setQuestion] = useState('')
+export default function AskPanel({ initialQuestion = '' }: { initialQuestion?: string }) {
+  const [question, setQuestion] = useState(initialQuestion)
   const [touched, setTouched] = useState(false)
   const { ask, retry, answer, busy, error } = useAsk()
   const trimmed = question.trim()

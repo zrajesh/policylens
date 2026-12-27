@@ -3,9 +3,11 @@ export function syntheticPdf(text: string): Buffer {
   return pdfWith(`BT /F1 12 Tf 72 720 Td (${text}) Tj ET`)
 }
 
+// PDF string literal escaping.
+const escape = (line: string) => line.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+
 // One page with one line of text per entry, top to bottom.
 export function syntheticPdfLines(lines: string[]): Buffer {
-  const escape = (line: string) => line.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
   return pdfWith(`BT /F1 9 Tf 14 TL 40 760 Td ${lines.map((line) => `(${escape(line)}) Tj T* `).join('')}ET`)
 }
 

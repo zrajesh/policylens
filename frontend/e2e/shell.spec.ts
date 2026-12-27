@@ -7,7 +7,8 @@ import { expect, test, type Page } from '@playwright/test'
 const ROUTES: ReadonlyArray<readonly [path: string, heading: string]> = [
   ['/home', 'Home'],
   ['/policies', 'Your policies'],
-  ['/policies/sample-policy', 'Policy details'],
+  // The policy detail screen (1.14) for an id that isn't a policy of this session.
+  ['/policies/sample-policy', "We couldn't find this policy"],
   ['/ask', 'Ask about your policy'],
   ['/ask/sample-conversation', 'Conversation'],
   ['/tools/claim', 'Claim readiness check'],

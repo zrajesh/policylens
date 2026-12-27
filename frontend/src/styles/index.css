@@ -206,3 +206,11 @@
     animation: none;
   }
 }
+
+/* Policy tabs (UI_DESIGN.md 5.5): the indicator slides, the panel cross-fades. Transform and opacity only. */
+.tab-indicator {
+  transition: transform var(--motion-standard) var(--ease-standard);
+}
+.tab-panel {
+  animation: fade-in var(--motion-standard) var(--ease-standard);
+}
