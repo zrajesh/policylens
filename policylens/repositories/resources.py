@@ -17,6 +17,7 @@ from policylens.domain.errors import (
     LINK_EXPIRED_MESSAGE,
     DuplicateDocument,
     NotFound,
+    NotRetryable,
     PolicyLimitReached,
     Unauthenticated,
 )
@@ -33,6 +34,7 @@ from policylens.domain.models import (
     PageKey,
     PendingUpload,
     PolicyView,
+    RetryTicket,
     StoredFile,
     StoredQuestion,
 )
@@ -42,6 +44,8 @@ FAILED = "failed"
 # Declared, but the file has not been checked yet (1.9): not a duplicate of anything.
 AWAITING_UPLOAD = "awaiting_upload"
 CONVERSATION_NOT_FOUND = "We couldn't find that conversation."
+UNSAFE_NOT_RETRYABLE = "This file was flagged by our virus scan, so it can't be read again. Add a clean copy."
+UPLOAD_NOT_RETRYABLE = "This upload never finished, so there is nothing to read again. Add the file again."
 # Policy status that follows each document status.
 # An empty policy (its create response lost, or never given a file) stops holding a slot after this.
 EMPTY_POLICY_GRACE = timedelta(minutes=10)
@@ -490,6 +494,65 @@ class SqlDocumentUploads:
                 )
 
 
+class SqlDocumentRetries:
+    """Reopening failed documents for another reading (1.10). Scoped to the owner like every other
+    document query."""
+
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self._sessions = sessions
+
+    async def reopen_failed(self, user_id: uuid.UUID, document_id: uuid.UUID, *, limit: int) -> RetryTicket | None:
+        """Mark a document whose ingestion failed 'uploaded' again, so it can be read again. Returns None
+        for an id the user doesn't own, a ticket with no reason for one that isn't failed (nothing to do),
+        and raises NotRetryable for an unsafe file or an upload that never completed. A failed policy
+        holds a slot again, so the cap is checked first, and a file kept again meanwhile is a duplicate."""
+        async with self._sessions.begin() as s:
+            await _lock_owner(s, user_id)
+            await _expire_abandoned(s, user_id)
+            row = (
+                await s.execute(
+                    select(Document.policy_id, Document.status, Document.error, Document.error_reason, Document.sha256)
+                    .where(Document.id == document_id, Document.user_id == user_id)
+                    .with_for_update()
+                )
+            ).one_or_none()
+            if row is None:
+                return None
+            if row.status != FAILED:
+                return RetryTicket(policy_id=row.policy_id, document_id=document_id, error=None, reason=None)
+            if row.error_reason is None or row.error_reason == "unsafe":
+                raise NotRetryable(UNSAFE_NOT_RETRYABLE if row.error_reason == "unsafe" else UPLOAD_NOT_RETRYABLE)
+            found = await _existing(s, user_id, row.sha256)
+            if found is not None and found.document_id != document_id:
+                raise DuplicateDocument.of(found.policy_id, found.document_id)
+            policy_status = await s.scalar(
+                select(Policy.status).where(Policy.id == row.policy_id, Policy.user_id == user_id).with_for_update()
+            )
+            if policy_status == FAILED:
+                await _check_cap(s, user_id, limit)
+            await s.execute(
+                update(Document)
+                .where(Document.id == document_id, Document.user_id == user_id)
+                .values(status="uploaded", error=None, error_reason=None)
+            )
+            await _derive_policy_status(s, user_id, row.policy_id)
+            return RetryTicket(
+                policy_id=row.policy_id, document_id=document_id, error=row.error, reason=row.error_reason
+            )
+
+    async def restore_failure(self, user_id: uuid.UUID, ticket: RetryTicket) -> None:
+        """Undo reopen_failed when the retry could not be queued."""
+        async with self._sessions.begin() as s:
+            policy_id = await s.scalar(
+                update(Document)
+                .where(Document.id == ticket.document_id, Document.user_id == user_id, Document.status == "uploaded")
+                .values(status=FAILED, error=ticket.error, error_reason=ticket.reason)
+                .returning(Document.policy_id)
+            )
+            if policy_id is not None:
+                await _derive_policy_status(s, user_id, policy_id)
+
+
 class SqlDocumentRepository:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
@@ -518,6 +581,7 @@ class SqlDocumentRepository:
             Document.filename,
             Document.sha256,
             Document.status,
+            Document.version,
         )
         async with self._sessions() as s:
             row = (
@@ -533,16 +597,30 @@ class SqlDocumentRepository:
             storage_key=row.storage_key,
             filename=row.filename,
             sha256=row.sha256,
+            status=row.status,
+            version=row.version,
         )
 
     async def set_status(
-        self, user_id: uuid.UUID, document_id: uuid.UUID, status: str, error: str | None = None
+        self,
+        user_id: uuid.UUID,
+        document_id: uuid.UUID,
+        status: str,
+        error: str | None = None,
+        *,
+        reason: str | None = None,
+        pages: int | None = None,
     ) -> None:
+        values: dict[str, Any] = {"status": status, "error": error, "error_reason": reason}
+        if pages is not None and pages > 0:
+            values["pages"] = pages
         async with self._sessions.begin() as s:
             policy_id = await s.scalar(
                 update(Document)
-                .where(Document.id == document_id, Document.user_id == user_id)
-                .values(status=status, error=error)
+                # Ingestion moves a document on only once its file was kept; it never revives an
+                # upload still waiting for its file.
+                .where(Document.id == document_id, Document.user_id == user_id, Document.status != AWAITING_UPLOAD)
+                .values(**values)
                 .returning(Document.policy_id)
             )
             if policy_id is not None:

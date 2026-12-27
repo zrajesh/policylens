@@ -25,7 +25,7 @@ pytestmark = pytest.mark.integration
 DOCUMENT_TEXT = "Ambulance cover is 2500 rupees per hospitalisation."
 QUESTION = "What is the ambulance cover per hospitalisation?"
 FILE_NAME = "my-family-floater.pdf"
-ID_KEYS = {"user_id", "policy_id", "document_id", "message_id", "conversation_id", "top_k"}
+ID_KEYS = {"user_id", "policy_id", "document_id", "ingest_key", "message_id", "conversation_id", "top_k"}
 
 
 async def _upload(visitor: Visitor, text: str = DOCUMENT_TEXT, name: str = FILE_NAME) -> Any:

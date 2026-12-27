@@ -11,15 +11,14 @@ from policylens.domain.errors import (
     RateLimited,
     UpstreamUnavailable,
 )
-from policylens.domain.models import Answer, ChunkedDocument, DocumentRef, RunState, SearchResult
+from policylens.domain.models import Answer, DocumentRef, RunState, SearchResult
 from policylens.services.limits import Limits, UsageLimits
 from policylens.services.query import QUERY_EVENT, QueryService
-from policylens.services.rag import RagService, build_messages, chunk_id
+from policylens.services.rag import RagService, build_messages
 from policylens.services.uploads import display_name
 from tests.fakes import (
     USER_A,
     USER_B,
-    FakeChunker,
     FakeConversations,
     FakeEmbedder,
     FakeLLM,
@@ -128,38 +127,6 @@ async def test_a_question_run_reads_its_answer_from_the_owners_rows() -> None:
     assert (await service.run_state(mine, "01JABCDEFGHJKM")).output is None
 
 
-async def test_rag_index_embeds_and_upserts_owned_chunks_with_stable_ids() -> None:
-    embedder, store = FakeEmbedder(), FakeStore()
-    rag = RagService(FakeChunker([]), embedder, store, FakeLLM())
-    result = await rag.index(ChunkedDocument(chunks=["one", "three"], ref=REF))
-    assert result.ingested == 2
-    [(ids, vectors, payloads)] = store.upserts
-    assert ids == [chunk_id(REF.document_id, 0), chunk_id(REF.document_id, 1)]
-    other = uuid.uuid4()
-    assert chunk_id(REF.document_id, 0) == chunk_id(REF.document_id, 0) != chunk_id(other, 0)
-    assert vectors == [[3.0, 1.0], [5.0, 1.0]]
-    owner = {"user_id": str(USER_A), "policy_id": str(REF.policy_id), "document_id": str(REF.document_id)}
-    assert payloads == [owner | {"source": "p.pdf", "text": "one"}, owner | {"source": "p.pdf", "text": "three"}]
-
-
-def test_chunk_ids_do_not_depend_on_the_file_name() -> None:
-    a = DocumentRef(user_id=USER_A, policy_id=uuid.uuid4(), document_id=uuid.uuid4(), source="policy.pdf")
-    b = DocumentRef(user_id=USER_B, policy_id=uuid.uuid4(), document_id=uuid.uuid4(), source="policy.pdf")
-    assert chunk_id(a.document_id, 0) != chunk_id(b.document_id, 0)
-
-
-async def test_rag_index_of_empty_document_does_nothing() -> None:
-    embedder, store = FakeEmbedder(), FakeStore()
-    result = await RagService(FakeChunker([]), embedder, store, FakeLLM()).index(ChunkedDocument(chunks=[], ref=REF))
-    assert result.ingested == 0
-    assert embedder.calls == [] and store.upserts == []
-
-
-async def test_rag_load_uses_chunker() -> None:
-    doc = await RagService(FakeChunker(["a", "b"]), FakeEmbedder(), FakeStore(), FakeLLM()).load(b"%PDF-1.7", REF)
-    assert doc == ChunkedDocument(chunks=["a", "b"], ref=REF)
-
-
 async def test_rag_search_skips_empty_text_and_dedupes_sources() -> None:
     store = FakeStore(
         [
@@ -170,7 +137,7 @@ async def test_rag_search_skips_empty_text_and_dedupes_sources() -> None:
             {"source": "d.pdf"},
         ]
     )
-    found = await RagService(FakeChunker([]), FakeEmbedder(), store, FakeLLM()).search("cataract?", 5, user_id=USER_A)
+    found = await RagService(FakeEmbedder(), store, FakeLLM()).search("cataract?", 5, user_id=USER_A)
     assert found.contexts == ["Cataract: 40,000 per eye", "Room rent 1%", "Waiting period 2 years"]
     assert found.sources == ["a.pdf", "c.pdf"]
     assert store.searches[0][1] == 5
@@ -179,7 +146,7 @@ async def test_rag_search_skips_empty_text_and_dedupes_sources() -> None:
 
 async def test_rag_forget_deletes_the_users_chunks() -> None:
     store = FakeStore()
-    await RagService(FakeChunker([]), FakeEmbedder(), store, FakeLLM()).forget(USER_B)
+    await RagService(FakeEmbedder(), store, FakeLLM()).forget(USER_B)
     assert store.deleted_for == [USER_B]
 
 
@@ -194,7 +161,7 @@ def test_build_messages_puts_context_and_question_in_prompt() -> None:
 async def test_rag_answer_asks_the_llm_with_the_found_context() -> None:
     llm = FakeLLM("Covered after 2 years.")
     found = SearchResult(contexts=["Waiting period 2 years"], sources=["c.pdf"])
-    answer = await RagService(FakeChunker([]), FakeEmbedder(), FakeStore(), llm).answer("Waiting period?", found)
+    answer = await RagService(FakeEmbedder(), FakeStore(), llm).answer("Waiting period?", found)
     assert answer == Answer(answer="Covered after 2 years.", sources=["c.pdf"], num_contexts=1)
     [messages] = llm.calls
     assert messages == build_messages("Waiting period?", ["Waiting period 2 years"])

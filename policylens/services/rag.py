@@ -1,19 +1,14 @@
-"""Retrieval-augmented answering: chunk, embed and index documents; search and build the answer prompt."""
+"""Retrieval-augmented answering: search the owner's chunks and build the answer prompt. Documents are
+indexed by the ingestion pipeline (services/ingestion.py)."""
 
 import uuid
 
 from policylens.domain.errors import UpstreamUnavailable
-from policylens.domain.models import Answer, ChunkedDocument, DocumentRef, IndexResult, SearchResult
-from policylens.domain.ports import LLM, Chunker, Embedder, VectorStore
+from policylens.domain.models import Answer, SearchResult
+from policylens.domain.ports import LLM, Embedder, VectorStore
 
 SYSTEM_PROMPT = "You answer questions using only the provided context."
 FALLBACK_ANSWER = "I can't answer that right now. Please try again in a moment."
-
-
-def chunk_id(document_id: uuid.UUID, index: int) -> str:
-    """Stable per document, so re-ingesting a document overwrites its own chunks and nobody else's (two
-    users' files with the same name never share ids)."""
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"document:{document_id}:{index}"))
 
 
 def build_messages(question: str, contexts: list[str]) -> list[dict[str, str]]:
@@ -28,35 +23,11 @@ def build_messages(question: str, contexts: list[str]) -> list[dict[str, str]]:
 
 
 class RagService:
-    def __init__(
-        self,
-        chunker: Chunker,
-        embedder: Embedder,
-        store: VectorStore,
-        llm: LLM,
-        index_embedder: Embedder | None = None,
-    ) -> None:
-        """`embedder` serves questions (request-path budget); `index_embedder`, when given, embeds whole
-        documents during ingestion under the background budget."""
-        self._chunker = chunker
+    def __init__(self, embedder: Embedder, store: VectorStore, llm: LLM) -> None:
+        """`embedder` serves questions, under the request-path budget."""
         self._embedder = embedder
-        self._index_embedder = index_embedder or embedder
         self._store = store
         self._llm = llm
-
-    async def load(self, content: bytes, ref: DocumentRef) -> ChunkedDocument:
-        return ChunkedDocument(chunks=await self._chunker.chunk(content, ref.source), ref=ref)
-
-    async def index(self, doc: ChunkedDocument) -> IndexResult:
-        if not doc.chunks:
-            return IndexResult(ingested=0)
-        vectors = await self._index_embedder.embed(doc.chunks)
-        ref = doc.ref
-        ids = [chunk_id(ref.document_id, i) for i in range(len(doc.chunks))]
-        owner = {"user_id": str(ref.user_id), "policy_id": str(ref.policy_id), "document_id": str(ref.document_id)}
-        payloads = [{**owner, "source": ref.source, "text": text} for text in doc.chunks]
-        await self._store.upsert(ids, vectors, payloads)
-        return IndexResult(ingested=len(doc.chunks))
 
     async def forget(self, user_id: uuid.UUID) -> None:
         """Remove every chunk the user owns."""

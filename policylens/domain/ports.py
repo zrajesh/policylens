@@ -22,6 +22,7 @@ from policylens.domain.models import (
     PolicyView,
     Ranked,
     RateDecision,
+    RetryTicket,
     RunState,
     ScanResult,
     StoredFile,
@@ -41,10 +42,6 @@ class JobQueue(Protocol):
         """Latest run state of an event sent for `user_id`. Raises NotFound when the event is unknown or
         belongs to someone else (the same error either way), and UpstreamUnavailable."""
         ...
-
-
-class Chunker(Protocol):
-    async def chunk(self, content: bytes, filename: str) -> list[str]: ...
 
 
 class VectorStore(Protocol):
@@ -146,6 +143,20 @@ class DocumentUploads(Protocol):
         ...
 
 
+class DocumentRetries(Protocol):
+    """Reading a failed document again (1.10). Scoped to `user_id`."""
+
+    async def reopen_failed(self, user_id: uuid.UUID, document_id: uuid.UUID, *, limit: int) -> RetryTicket | None:
+        """Mark a failed, retryable document 'uploaded' again and return what it failed with. None when
+        the user owns no such document; a ticket with no reason when it isn't failed. Raises
+        NotRetryable, PolicyLimitReached (its policy would hold a slot again) and DuplicateDocument."""
+        ...
+
+    async def restore_failure(self, user_id: uuid.UUID, ticket: RetryTicket) -> None:
+        """Undo reopen_failed when the retry could not be queued."""
+        ...
+
+
 class PolicyLibrary(Protocol):
     """The policies API's view of the policies table. Every method takes the owner, and a policy that
     belongs to someone else is treated exactly like one that does not exist. Every mutation writes its
@@ -180,9 +191,17 @@ class DocumentIndexStore(Protocol):
         ...
 
     async def set_status(
-        self, user_id: uuid.UUID, document_id: uuid.UUID, status: str, error: str | None = None
+        self,
+        user_id: uuid.UUID,
+        document_id: uuid.UUID,
+        status: str,
+        error: str | None = None,
+        *,
+        reason: str | None = None,
+        pages: int | None = None,
     ) -> None:
-        """Set the document's status (indexing, ready, failed) and its policy's to match."""
+        """Set the document's status (scanning, parsing, indexing, ready, failed with the message shown
+        to its owner and a reason code) and its policy's to match. `pages` is recorded when given."""
         ...
 
 

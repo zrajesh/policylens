@@ -213,7 +213,13 @@ async def test_complete_keeps_the_file_and_queues_only_ids() -> None:
     assert (accepted.policy_id, accepted.document_id) == (POLICY_A, ticket.document_id)
     [(name, data)] = world.queue.sent
     assert name == DOCUMENT_UPLOADED == "document/uploaded"
-    assert data == {"user_id": str(USER_A), "policy_id": str(POLICY_A), "document_id": str(ticket.document_id)}
+    assert data == {
+        "user_id": str(USER_A),
+        "policy_id": str(POLICY_A),
+        "document_id": str(ticket.document_id),
+        # Repeated completes of one upload share this key, so Inngest drops them (1.10).
+        "ingest_key": str(ticket.document_id),
+    }
     assert world.row(ticket)["status"] == "uploaded"
     assert ("document.upload", ticket.document_id, "req-2") in world.documents.audit
     # The checked bytes are kept under a new key no upload link can reach; the upload key is emptied.

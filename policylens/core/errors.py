@@ -30,6 +30,7 @@ _STATUS = {code: status for status, code in _CODES.items()} | {
     "duplicate_document": 409,
     "upload_missing": 409,
     "upload_closed": 409,
+    "not_retryable": 409,
     "file_too_large": 413,
     "not_a_pdf": 422,
     "size_mismatch": 422,

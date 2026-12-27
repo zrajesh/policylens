@@ -13,18 +13,20 @@ import inngest
 import pytest
 
 from policylens.adapters.jobs import SimulatedJobQueue
-from policylens.domain.errors import IngestionFailed, InvalidInput
+from policylens.domain.errors import IngestionFailed, InvalidInput, UpstreamUnavailable
 from policylens.domain.models import AnswerRef, IndexResult
-from policylens.services.jobs import UNREADABLE, JobRunner, ingest_request, question_request
+from policylens.services.ingestion import INDEX_FAILED, MESSAGES, PARSE_FAILED, UNREADABLE, Ingestor
+from policylens.services.jobs import JobRunner, ingest_request, question_request
 from policylens.services.rag import RagService
 from tests.fakes import (
     USER_A,
     USER_B,
-    FakeChunker,
     FakeConversations,
     FakeDocuments,
     FakeEmbedder,
     FakeLLM,
+    FakeParser,
+    FakeScanner,
     FakeStorage,
     FakeStore,
     OwnedMemoryStore,
@@ -43,13 +45,16 @@ class EveryFileStorage(FakeStorage):
 
 
 def runner(
-    store: Any = None, chunks: list[str] | None = None, documents: FakeDocuments | None = None, chunker: Any = None
+    store: Any = None, pages: list[str] | None = None, documents: FakeDocuments | None = None, parser: Any = None
 ) -> tuple[JobRunner, FakeDocuments, FakeConversations, Any]:
     store = store if store is not None else OwnedMemoryStore()
     documents = documents or FakeDocuments()
     conversations = FakeConversations()
-    rag = RagService(chunker or FakeChunker([CLAUSE] if chunks is None else chunks), FakeEmbedder(), store, FakeLLM())
-    return JobRunner(rag, documents, conversations, EveryFileStorage()), documents, conversations, store
+    rag = RagService(FakeEmbedder(), store, FakeLLM())
+    ingestor = Ingestor(
+        FakeScanner(), parser or FakeParser([CLAUSE] if pages is None else pages), FakeEmbedder(), store
+    )
+    return JobRunner(rag, ingestor, documents, conversations, EveryFileStorage()), documents, conversations, store
 
 
 def event(target: Any) -> dict[str, str]:
@@ -73,23 +78,26 @@ async def test_indexing_reads_the_row_marks_progress_and_returns_a_count() -> No
     result = await jobs.index(event(target))
     assert result == IndexResult(ingested=1)
     assert_opaque(result.model_dump())
-    assert [(status, error) for _, status, error in documents.statuses] == [("indexing", None), ("ready", None)]
+    assert [(status, error) for _, status, error in documents.statuses] == [
+        ("scanning", None),
+        ("parsing", None),
+        ("indexing", None),
+        ("ready", None),
+    ]
     [(vector, payload)] = store.points.values()
     assert payload["source"] == "p.pdf" and payload["user_id"] == str(USER_A)
 
 
 async def test_a_document_that_cant_be_read_is_marked_failed_with_a_plain_message() -> None:
-    class Broken(FakeChunker):
-        async def chunk(self, content: bytes, filename: str) -> list[str]:
-            raise InvalidInput("The file could not be read as a PDF")
-
-    for chunker in (FakeChunker([]), Broken([])):
-        jobs, documents, _, store = runner(chunker=chunker)
+    broken = FakeParser(error=InvalidInput("The file could not be read as a PDF"))
+    for parser in (FakeParser([]), FakeParser(["", "  "]), broken):
+        jobs, documents, _, store = runner(parser=parser)
         target = documents.add(USER_A)
         with pytest.raises(IngestionFailed) as caught:
             await jobs.index(event(target))
-        assert caught.value.message == UNREADABLE
-        assert documents.statuses[-1][1:] == ("failed", UNREADABLE)
+        assert caught.value.message == MESSAGES[UNREADABLE]
+        assert documents.statuses[-1][1:] == ("failed", MESSAGES[UNREADABLE])
+        assert documents.reasons[-1] == UNREADABLE
         assert store.points == {}
 
 
@@ -205,7 +213,7 @@ async def test_a_failed_ingestion_is_not_retried_and_its_error_is_plain() -> Non
     from policylens.core.settings import Settings
     from policylens.workflows import build_functions, build_inngest_client
 
-    jobs, documents, _, _ = runner(chunks=[])
+    jobs, documents, _, _ = runner(pages=[])
     target = documents.add(USER_A)
     fn = next(
         f
@@ -214,7 +222,7 @@ async def test_a_failed_ingestion_is_not_retried_and_its_error_is_plain() -> Non
     )
     with pytest.raises(inngest.NonRetriableError) as caught:
         await fn._handler(SimpleNamespace(event=SimpleNamespace(data=event(target)), step=RecordingStep()))  # type: ignore[arg-type]
-    assert str(caught.value) == UNREADABLE
+    assert str(caught.value) == MESSAGES[UNREADABLE]
 
 
 async def test_the_in_process_runner_keeps_only_ids_too() -> None:
@@ -237,3 +245,92 @@ async def test_a_stored_file_that_does_not_match_its_checked_hash_is_never_index
         await jobs.index(event(target))
     assert documents.statuses[-1][1] == "failed"
     assert store.points == {}
+
+
+async def test_a_failed_document_is_not_read_again_by_a_repeated_event() -> None:
+    parser = FakeParser([CLAUSE])
+    jobs, documents, _, store = runner(parser=parser)
+    target = documents.add(USER_A)
+    documents.targets[(USER_A, target.document_id)] = target.model_copy(update={"status": "failed"})
+    assert await jobs.index(event(target)) == IndexResult(ingested=0)
+    assert parser.calls == 0 and documents.statuses == [] and store.points == {}
+
+
+async def test_ready_records_the_page_count_and_failure_records_the_reason() -> None:
+    jobs, documents, _, _ = runner(pages=["Section 1: Coverage\n1.1 Cover. Yes.", "1.2 More. Yes."])
+    target = documents.add(USER_A)
+    await jobs.index(event(target))
+    assert documents.pages[target.document_id] == 2
+    assert documents.reasons[-1] is None
+
+    jobs, documents, _, _ = runner(parser=FakeParser(error=UpstreamUnavailable("parser down")))
+    target = documents.add(USER_A)
+    with pytest.raises(IngestionFailed):
+        await jobs.index(event(target))
+    assert documents.statuses[-1][1:] == ("failed", MESSAGES[PARSE_FAILED])
+    assert documents.reasons[-1] == PARSE_FAILED
+
+
+async def test_an_unexpected_error_still_ends_in_failed_with_no_chunks_left() -> None:
+    class Exploding(OwnedMemoryStore):
+        async def upsert(self, ids: list[str], vectors: list[list[float]], payloads: list[dict[str, Any]]) -> None:
+            await super().upsert(ids, vectors, payloads)
+            raise RuntimeError("boom")
+
+    jobs, documents, _, store = runner(store=Exploding())
+    target = documents.add(USER_A)
+    with pytest.raises(IngestionFailed):
+        await jobs.index(event(target))
+    assert documents.statuses[-1][1] == "failed" and documents.reasons[-1] == INDEX_FAILED
+    assert store.points == {}
+
+
+async def test_a_stored_file_that_cant_be_read_fails_with_a_retryable_reason() -> None:
+    class Missing(FakeStorage):
+        async def get(self, key: str, max_bytes: int | None = None) -> bytes:
+            raise UpstreamUnavailable("storage down")
+
+    jobs, documents, _, _ = runner()
+    jobs._storage = Missing()
+    target = documents.add(USER_A)
+    with pytest.raises(IngestionFailed) as caught:
+        await jobs.index(event(target))
+    assert caught.value.retryable and documents.reasons[-1] == PARSE_FAILED
+
+
+async def test_an_abandoned_run_marks_its_document_failed_unless_it_finished() -> None:
+    jobs, documents, _, _ = runner()
+    stuck = documents.add(USER_A)
+    documents.targets[(USER_A, stuck.document_id)] = stuck.model_copy(update={"status": "parsing"})
+    await jobs.abandon(event(stuck))
+    assert documents.statuses[-1] == (stuck.document_id, "failed", MESSAGES[PARSE_FAILED])
+    assert documents.reasons[-1] == PARSE_FAILED
+
+    for final in ("ready", "failed"):
+        done = documents.add(USER_A)
+        documents.targets[(USER_A, done.document_id)] = done.model_copy(update={"status": final})
+        before = len(documents.statuses)
+        await jobs.abandon(event(done))
+        assert len(documents.statuses) == before
+    # Someone else's id does nothing.
+    await jobs.abandon(event(stuck) | {"user_id": str(USER_B)})
+
+
+async def test_the_ingest_workflow_marks_abandoned_runs_failed_on_failure() -> None:
+    from policylens.core.settings import Settings
+    from policylens.workflows import build_functions, build_inngest_client
+
+    jobs, documents, _, _ = runner()
+    target = documents.add(USER_A)
+    fn = next(
+        f
+        for f in build_functions(build_inngest_client(Settings()), lambda: jobs, lambda: None)  # type: ignore[arg-type,return-value]
+        if "ingest" in f.id.lower()
+    )
+    config = fn.get_config("http://app")
+    assert config.main.concurrency and config.main.concurrency[0].key == "event.data.document_id"
+    assert config.main.rate_limit and config.main.rate_limit.key == "event.data.ingest_key"
+    assert config.on_failure is not None
+    failed = {"event": {"name": "document/uploaded", "data": event(target)}, "error": {"message": "timed out"}}
+    await fn._opts.on_failure(SimpleNamespace(event=SimpleNamespace(data=failed)))  # type: ignore[misc,arg-type]
+    assert documents.statuses[-1][1] == "failed"

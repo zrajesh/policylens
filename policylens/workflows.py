@@ -45,12 +45,24 @@ async def _once[T](operation: Callable[[], Awaitable[T]]) -> T:
 def build_functions(
     client: inngest.Inngest, jobs: Callable[[], JobRunner], sessions: Callable[[], SessionService]
 ) -> list[inngest.Function[Any]]:
+    async def ingestion_failed(ctx: inngest.Context) -> None:
+        # inngest/function.failed carries the original event: a run that timed out or crashed must not
+        # leave its document scanning, parsing or indexing for good.
+        original = ctx.event.data.get("event") if isinstance(ctx.event.data, dict) else None
+        data = original.get("data") if isinstance(original, dict) else None
+        if isinstance(data, dict):
+            await jobs().abandon(data)
+
     @client.create_function(
         fn_id="RAG: Ingest PDF",
         trigger=inngest.TriggerEvent(event=DOCUMENT_UPLOADED),
         throttle=inngest.Throttle(limit=2, period=datetime.timedelta(minutes=1)),
-        # Per document, not per file name: two people's files with the same name are different documents.
-        rate_limit=inngest.RateLimit(limit=1, period=datetime.timedelta(hours=4), key="event.data.document_id"),
+        # One reading of a document at a time, so two runs never interleave its chunks.
+        concurrency=[inngest.Concurrency(limit=1, key="event.data.document_id")],
+        # Repeated completes of one upload share a key and are dropped; each Retry has a fresh key (1.10).
+        rate_limit=inngest.RateLimit(limit=1, period=datetime.timedelta(hours=4), key="event.data.ingest_key"),
+        timeouts=inngest.Timeouts(finish=datetime.timedelta(minutes=15)),
+        on_failure=ingestion_failed,
     )
     async def ingest_pdf(ctx: inngest.Context):
         data = ctx.event.data

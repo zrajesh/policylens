@@ -18,12 +18,13 @@ from pydantic import BaseModel
 from policylens.domain.errors import IngestionFailed, InvalidInput
 from policylens.domain.models import AnswerRef, DocumentRef, IndexResult
 from policylens.domain.ports import ConversationStore, DocumentIndexStore, ObjectStorage
+from policylens.services.ingestion import INDEX_FAILED, PARSE_FAILED, Ingestor, failure
 from policylens.services.rag import RagService
 
 log = logging.getLogger("policylens.jobs")
 
-UNREADABLE = "We couldn't read this file. It may be scanned at low quality. Try a clearer copy."
 MAX_TOP_K = 20
+FAILED = "failed"
 
 
 class IngestRequest(BaseModel):
@@ -63,48 +64,77 @@ class JobRunner:
     def __init__(
         self,
         rag: RagService,
+        ingestor: Ingestor,
         documents: DocumentIndexStore,
         conversations: ConversationStore,
         storage: ObjectStorage,
     ) -> None:
         self._rag = rag
+        self._ingestor = ingestor
         self._documents = documents
         self._conversations = conversations
         self._storage = storage
 
     async def index(self, data: Mapping[str, Any]) -> IndexResult:
-        """Load, chunk, embed and upsert one document, keeping its status on the row. Returns a count."""
+        """Run the ingestion pipeline for one document, keeping its status (scanning, parsing, indexing,
+        ready or failed with a reason) on the row. Returns a count only."""
         request = ingest_request(data)
-        target = await self._documents.index_target(request.user_id, request.document_id)
+        user_id, document_id = request.user_id, request.document_id
+        target = await self._documents.index_target(user_id, document_id)
         if target is None or target.policy_id != request.policy_id:
             return IndexResult(ingested=0)  # deleted meanwhile (or not this user's): nothing to do
-        await self._documents.set_status(request.user_id, request.document_id, "indexing")
+        if target.status == FAILED:
+            return IndexResult(ingested=0)  # a repeated event: only Retry reads a failed document again
         ref = DocumentRef(
             user_id=target.user_id,
             policy_id=target.policy_id,
             document_id=target.document_id,
             source=target.filename or "document.pdf",
         )
+
+        async def progress(status: str) -> None:
+            await self._documents.set_status(user_id, document_id, status)
+
         try:
-            content = await self._storage.get(target.storage_key)
+            try:
+                content = await self._storage.get(target.storage_key)
+            except Exception as exc:
+                log.warning(
+                    "could not read the stored file",
+                    extra={"document_id": str(document_id), "error_type": type(exc).__name__},
+                )
+                raise failure(PARSE_FAILED) from None
             if target.sha256 is not None and hashlib.sha256(content).hexdigest() != target.sha256:
-                raise IngestionFailed("stored file does not match its checked hash")
-            doc = await self._rag.load(content, ref)
-            if not doc.chunks:
-                raise IngestionFailed(UNREADABLE)
-            result = await self._rag.index(doc)
+                log.warning("stored file does not match its checked hash", extra={"document_id": str(document_id)})
+                raise failure(PARSE_FAILED)
+            result = await self._ingestor.ingest(content, ref, version=target.version, progress=progress)
+        except IngestionFailed as exc:
+            await self._documents.set_status(user_id, document_id, FAILED, exc.message, reason=exc.reason)
+            raise
         except Exception as exc:
-            log.warning(
-                "indexing failed", extra={"document_id": str(ref.document_id), "error_type": type(exc).__name__}
-            )
-            await self._documents.set_status(request.user_id, request.document_id, "failed", UNREADABLE)
-            raise IngestionFailed(UNREADABLE) from None
+            log.warning("ingestion failed", extra={"document_id": str(document_id), "error_type": type(exc).__name__})
+            await self._ingestor.forget(ref)
+            failed = failure(INDEX_FAILED)
+            await self._documents.set_status(user_id, document_id, FAILED, failed.message, reason=failed.reason)
+            raise failed from None
         # If the data was deleted while we indexed, drop the chunks again so no vectors outlive it.
-        if await self._documents.index_target(request.user_id, request.document_id) is None:
-            await self._rag.forget_document(ref.user_id, ref.document_id)
+        if await self._documents.index_target(user_id, document_id) is None:
+            await self._ingestor.forget(ref)
             return IndexResult(ingested=0)
-        await self._documents.set_status(request.user_id, request.document_id, "ready")
-        return result
+        await self._documents.set_status(user_id, document_id, "ready", pages=result.pages)
+        return IndexResult(ingested=result.chunks)
+
+    async def abandon(self, data: Mapping[str, Any]) -> None:
+        """A run that ended without finishing (timed out or crashed): mark its document failed, so its
+        owner sees why and can retry, unless it got to ready or failed on its own."""
+        request = ingest_request(data)
+        target = await self._documents.index_target(request.user_id, request.document_id)
+        if target is None or target.status in (FAILED, "ready"):
+            return
+        failed = failure(PARSE_FAILED)
+        await self._documents.set_status(
+            request.user_id, request.document_id, FAILED, failed.message, reason=failed.reason
+        )
 
     async def answer(self, data: Mapping[str, Any]) -> AnswerRef:
         """Answer a stored question from the user's own chunks and store the answer. Returns its id."""

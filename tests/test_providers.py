@@ -668,7 +668,7 @@ def test_the_container_image_fails_closed() -> None:
 
 async def test_ask_falls_back_when_a_provider_is_down() -> None:
     from policylens.services.rag import FALLBACK_ANSWER, RagService
-    from tests.fakes import FakeChunker, FakeEmbedder, FakeLLM, FakeStore
+    from tests.fakes import FakeEmbedder, FakeLLM, FakeStore
 
     class DownLLM(FakeLLM):
         async def complete(
@@ -681,11 +681,11 @@ async def test_ask_falls_back_when_a_provider_is_down() -> None:
             raise UpstreamUnavailable("embeddings.embed is unavailable (timed out)")
 
     store = FakeStore([{"text": "Room rent 1%", "source": "a.pdf"}])
-    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, DownLLM()).ask("rent?", 3, user_id=USER_A)
+    answer = await RagService(FakeEmbedder(), store, DownLLM()).ask("rent?", 3, user_id=USER_A)
     assert (answer.answer, answer.degraded, answer.sources) == (FALLBACK_ANSWER, True, ["a.pdf"])
-    answer = await RagService(FakeChunker([]), DownEmbedder(), store, FakeLLM()).ask("rent?", 3, user_id=USER_A)
+    answer = await RagService(DownEmbedder(), store, FakeLLM()).ask("rent?", 3, user_id=USER_A)
     assert (answer.answer, answer.degraded, answer.sources) == (FALLBACK_ANSWER, True, [])
-    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, FakeLLM("Yes")).ask("rent?", 3, user_id=USER_A)
+    answer = await RagService(FakeEmbedder(), store, FakeLLM("Yes")).ask("rent?", 3, user_id=USER_A)
     assert (answer.answer, answer.degraded) == ("Yes", False)
 
 
@@ -736,7 +736,7 @@ async def test_a_collected_answer_that_runs_too_long_becomes_the_fallback() -> N
     import time
 
     from policylens.services.rag import FALLBACK_ANSWER, RagService
-    from tests.fakes import FakeChunker, FakeEmbedder, FakeStore
+    from tests.fakes import FakeEmbedder, FakeStore
 
     class Drip(httpx.AsyncByteStream):
         async def __aiter__(self):  # type: ignore[no-untyped-def]
@@ -758,7 +758,7 @@ async def test_a_collected_answer_that_runs_too_long_becomes_the_fallback() -> N
     assert time.monotonic() - started < 0.6
 
     store = FakeStore([{"text": "Room rent 1%", "source": "a.pdf"}])
-    answer = await RagService(FakeChunker([]), FakeEmbedder(), store, llm).ask("rent?", 3, user_id=USER_A)
+    answer = await RagService(FakeEmbedder(), store, llm).ask("rent?", 3, user_id=USER_A)
     assert (answer.answer, answer.degraded) == (FALLBACK_ANSWER, True)
 
 
@@ -820,9 +820,8 @@ async def test_ingestion_embeds_under_the_background_budget(clean_env: pytest.Mo
     import asyncio
 
     from policylens.adapters.registry import BACKGROUND, REQUEST_PATH
-    from policylens.domain.models import ChunkedDocument
-    from policylens.services.rag import RagService
-    from tests.fakes import FakeChunker, FakeLLM, FakeStore
+    from policylens.services.ingestion import Ingestor
+    from tests.fakes import FakeParser, FakeScanner, FakeStore
 
     dim = 4
 
@@ -838,14 +837,19 @@ async def test_ingestion_embeds_under_the_background_budget(clean_env: pytest.Mo
     assert providers.bulk_embeddings.policy == BACKGROUND
     assert providers.bulk_embeddings.request_path is False
 
-    chunks = [f"clause {i}" for i in range(100)]
+    # 100 sections of one clause each: 100 chunks, embedded in two batches of the background embedder.
+    pages = ["\n".join(f"Section {i}: Part {i}\n{i}.1 Clause {i} is covered." for i in range(1, 101))]
     store = FakeStore([])
-    rag = RagService(FakeChunker([]), providers.embeddings, store, FakeLLM(), index_embedder=providers.bulk_embeddings)
+    ingestor = Ingestor(FakeScanner(), FakeParser(pages), providers.bulk_embeddings, store)
     ref = DocumentRef(user_id=USER_A, policy_id=uuid.uuid4(), document_id=uuid.uuid4(), source="policy.pdf")
-    result = await rag.index(ChunkedDocument(chunks=chunks, ref=ref))
-    assert result.ingested == 100
+
+    async def progress(status: str) -> None:
+        return None
+
+    result = await ingestor.ingest(b"%PDF-1.7", ref, version=1, progress=progress)
+    assert result.chunks == 100
     with pytest.raises(UpstreamUnavailable):
-        await providers.embeddings.embed(chunks)
+        await providers.embeddings.embed([f"clause {i}" for i in range(100)])
 
 
 def test_simulated_embeddings_serve_ingestion_too(clean_env: pytest.MonkeyPatch) -> None:

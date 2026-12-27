@@ -45,6 +45,8 @@ NAMING_CONVENTION = {
 
 DOCUMENT_KINDS = ("wording", "schedule", "endorsement", "bill", "claim_form")
 DOCUMENT_STATUSES = ("awaiting_upload", "uploaded", "scanning", "parsing", "indexing", "ready", "failed")
+# Why ingestion failed (1.10); only "unsafe" can't be retried.
+INGESTION_FAILURES = ("unsafe", "parse_failed", "unreadable", "index_failed")
 TOKEN_PURPOSES = ("verify_email", "reset_password")
 MESSAGE_ROLES = ("user", "assistant")
 LOCALES = ("en", "hi")
@@ -238,6 +240,7 @@ class Document(Base):
         CheckConstraint("version > 0", name="version"),
         CheckConstraint("size_bytes is null or size_bytes > 0", name="size_bytes"),
         CheckConstraint("filename is null or length(filename) between 1 and 255", name="filename_length"),
+        CheckConstraint("error_reason is null or " + _in("error_reason", INGESTION_FAILURES), name="error_reason"),
         # A document belongs to a policy of the same user.
         ForeignKeyConstraint(
             ["policy_id", "user_id"],
@@ -266,6 +269,7 @@ class Document(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="uploaded")
     error: Mapped[str | None] = mapped_column(Text)
+    error_reason: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 

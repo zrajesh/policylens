@@ -34,7 +34,7 @@ from policylens.domain.models import AnonymousSession, SessionSummary
 from policylens.services.policies import CURSOR_MAX, PAGE_DEFAULT, PAGE_MAX, PolicyService, parse_policy_id
 from policylens.services.query import QueryService
 from policylens.services.sessions import SessionService
-from policylens.services.uploads import UploadService, parse_document_id
+from policylens.services.uploads import RetryService, UploadService, parse_document_id
 
 
 def _out(summary: SessionSummary) -> SessionOut:
@@ -81,6 +81,7 @@ def _add_policy_routes(
 def _add_upload_routes(
     router: APIRouter,
     uploads: UploadService,
+    retries: RetryService,
     current: Callable[..., Awaitable[AnonymousSession]],
     ip: Callable[..., str | None],
 ) -> None:
@@ -109,11 +110,18 @@ def _add_upload_routes(
         accepted = await uploads.complete(session, parse_document_id(document_id), request_id=request_id_var.get())
         return UploadAccepted.model_validate(accepted.model_dump())
 
+    # Read a document whose ingestion failed again (1.10).
+    @router.post("/documents/{document_id}/retry", response_model=UploadAccepted, status_code=202)
+    async def retry_document(document_id: str, session: CurrentSession, client: ClientIp) -> UploadAccepted:
+        accepted = await retries.retry(session, client, parse_document_id(document_id))
+        return UploadAccepted.model_validate(accepted.model_dump())
+
 
 def build_router(
     health: Callable[[], Awaitable[dict[str, object]]],
     sessions: SessionService,
     uploads: UploadService,
+    retries: RetryService,
     queries: QueryService,
     policies: PolicyService,
     trust_proxy: bool = False,
@@ -164,7 +172,7 @@ def build_router(
         return RunStatus(status=state.status, output=state.output)
 
     # Upload routes first: the cross-session test calls routes in order, and DELETE /policies/{id} last.
-    _add_upload_routes(private, uploads, guard.current, ip)
+    _add_upload_routes(private, uploads, retries, guard.current, ip)
     _add_policy_routes(private, policies, guard.current)
 
     router = APIRouter()

@@ -151,15 +151,19 @@ def test_app_runs_on_simulators(no_keys: Settings, monkeypatch: pytest.MonkeyPat
 
 
 async def test_ingest_and_answer_run_on_simulators(no_keys: Settings) -> None:
-    from main import build_rag_service
+    from main import build_ingestor, build_rag_service
 
     providers = build_providers(no_keys)
 
-    rag = build_rag_service(providers, MemoryStore())
+    store = MemoryStore()
+    rag = build_rag_service(providers, store)
     pdf = synthetic_pdf("Ambulance cover up to 2000 rupees per hospitalisation")
     ref = DocumentRef(user_id=USER_A, policy_id=uuid.uuid4(), document_id=uuid.uuid4(), source="acceptance-0-3.pdf")
-    doc = await rag.load(pdf, ref)
-    assert (await rag.index(doc)).ingested >= 1
+
+    async def progress(status: str) -> None:
+        return None
+
+    assert (await build_ingestor(providers, store).ingest(pdf, ref, version=1, progress=progress)).chunks >= 1
     found = await rag.search("ambulance cover", 3, user_id=USER_A)
     assert found.sources == ["acceptance-0-3.pdf"]
     answer = await rag.answer("What is the ambulance cover?", found)

@@ -10,15 +10,15 @@ import pytest
 
 from policylens.repositories.vectors import QdrantVectorStore, owner_filter
 from policylens.services.rag import RagService
-from tests.fakes import USER_A, USER_B, FakeChunker, FakeEmbedder, FakeLLM, FakeStore, OwnedMemoryStore
+from tests.fakes import USER_A, USER_B, FakeEmbedder, FakeLLM, FakeStore, OwnedMemoryStore
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = uuid.UUID("00000000-0000-4000-8000-00000000c0de")
 DOC = uuid.UUID("00000000-0000-4000-8000-00000000d0c5")
 
 
-def rag(store: Any, chunks: list[str] | None = None) -> RagService:
-    return RagService(FakeChunker(chunks or []), FakeEmbedder(), store, FakeLLM("answer"))
+def rag(store: Any) -> RagService:
+    return RagService(FakeEmbedder(), store, FakeLLM("answer"))
 
 
 @pytest.mark.parametrize("cls", [QdrantVectorStore, FakeStore, OwnedMemoryStore])

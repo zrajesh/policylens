@@ -36,7 +36,7 @@ from policylens.domain.models import (
     UploadLink,
     UploadTicket,
 )
-from policylens.domain.ports import DocumentUploads, JobQueue, ObjectStorage
+from policylens.domain.ports import DocumentRetries, DocumentUploads, JobQueue, ObjectStorage
 from policylens.services.limits import UsageLimits
 from policylens.services.policies import POLICY_NOT_FOUND, canonical_uuid
 
@@ -133,6 +133,20 @@ def check_arrived(content: bytes, *, declared_size: int | None, declared_sha256:
         raise NotAPdf(NOT_A_PDF_INSIDE)
     if hashlib.sha256(content).hexdigest() != declared_sha256:
         raise HashMismatch(CHANGED_ON_THE_WAY)
+
+
+def ingest_event(
+    user_id: uuid.UUID, policy_id: uuid.UUID, document_id: uuid.UUID, *, ingest_key: str
+) -> dict[str, str]:
+    """document/uploaded carries ids only: Inngest keeps event data beyond the reach of "Delete my data"
+    and the sweep. `ingest_key` is the document id for the upload and a fresh id for each Retry, so
+    Inngest drops repeated completes but never a Retry."""
+    return {
+        "user_id": str(user_id),
+        "policy_id": str(policy_id),
+        "document_id": str(document_id),
+        "ingest_key": ingest_key,
+    }
 
 
 def utcnow() -> datetime:
@@ -234,7 +248,7 @@ class UploadService:
     async def _queue_ingestion(
         self, user_id: uuid.UUID, policy_id: uuid.UUID, document_id: uuid.UUID, *, reopen: bool
     ) -> UploadAccepted:
-        data = {"user_id": str(user_id), "policy_id": str(policy_id), "document_id": str(document_id)}
+        data = ingest_event(user_id, policy_id, document_id, ingest_key=str(document_id))
         try:
             # Only ids: Inngest keeps event data beyond the reach of "Delete my data" and the sweep.
             event_id = await self._queue.send(DOCUMENT_UPLOADED, data)
@@ -295,3 +309,31 @@ class UploadService:
             await self._storage.delete(final_key)
             await self._discard(pending.storage_key)
         return outcome
+
+
+class RetryService:
+    """Read a document whose ingestion failed again (1.10)."""
+
+    def __init__(self, retries: DocumentRetries, queue: JobQueue, limits: UsageLimits, policy_limit: int) -> None:
+        self._retries = retries
+        self._queue = queue
+        self._limits = limits
+        self._policy_limit = policy_limit
+
+    async def retry(self, session: AnonymousSession, ip: str | None, document_id: uuid.UUID) -> UploadAccepted:
+        """Queue another reading of a failed document. A document that isn't failed queues nothing
+        (event_id null); an unsafe file or an upload that never completed is refused (NotRetryable)."""
+        user_id = session.user_id
+        await self._limits.check_upload(session.id, ip)
+        ticket = await self._retries.reopen_failed(user_id, document_id, limit=self._policy_limit)
+        if ticket is None:
+            raise NotFound(DOCUMENT_NOT_FOUND)
+        if ticket.reason is None:
+            return UploadAccepted(event_id=None, policy_id=ticket.policy_id, document_id=document_id)
+        data = ingest_event(user_id, ticket.policy_id, document_id, ingest_key=uuid.uuid4().hex)
+        try:
+            event_id = await self._queue.send(DOCUMENT_UPLOADED, data)
+        except BaseException:
+            await self._retries.restore_failure(user_id, ticket)
+            raise
+        return UploadAccepted(event_id=event_id, policy_id=ticket.policy_id, document_id=document_id)

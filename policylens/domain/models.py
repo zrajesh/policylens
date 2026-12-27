@@ -15,11 +15,6 @@ class DocumentRef(BaseModel):
     source: str
 
 
-class ChunkedDocument(BaseModel):
-    chunks: list[str]
-    ref: DocumentRef
-
-
 class IndexResult(BaseModel):
     ingested: int
 
@@ -201,6 +196,8 @@ class IndexTarget(BaseModel):
     filename: str | None
     # The SHA-256 checked when the upload completed: ingestion reads only bytes that match it.
     sha256: str | None = None
+    status: str = "uploaded"
+    version: int = 1
 
 
 class AnswerRef(BaseModel):
@@ -234,3 +231,13 @@ class Acceptance(BaseModel):
 
     accepted: bool
     duplicate_of: ExistingDocument | None = None
+
+
+class RetryTicket(BaseModel):
+    """A failed document reopened for another reading."""
+
+    policy_id: uuid.UUID
+    document_id: uuid.UUID
+    # What it failed with, put back if the retry can't be queued.
+    error: str | None
+    reason: str | None

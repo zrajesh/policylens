@@ -96,9 +96,26 @@ class UploadClosed(ServiceError):
 
 
 class IngestionFailed(ServiceError):
-    """A document could not be read or indexed. The message is plain and holds no document content."""
+    """A document could not be read or indexed. The message is plain and holds no document content.
+    `reason` is stored with the document (unsafe, parse_failed, unreadable, index_failed); only an unsafe
+    file can't be retried."""
 
     code = "ingestion_failed"
+
+    def __init__(self, message: str, reason: str = "index_failed") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+    @property
+    def retryable(self) -> bool:
+        return self.reason != "unsafe"
+
+
+class NotRetryable(ServiceError):
+    """Retry was asked for a document that can't be read again (an unsafe file, or an upload that
+    never completed)."""
+
+    code = "not_retryable"
 
 
 class RateLimited(ServiceError):

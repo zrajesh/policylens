@@ -21,8 +21,10 @@ from policylens.domain.models import (
     ExistingDocument,
     IndexTarget,
     NewQuestion,
+    ParsedDocument,
     PendingUpload,
     RunState,
+    ScanResult,
     StoredQuestion,
 )
 from policylens.domain.policy import RetryPolicy
@@ -73,12 +75,34 @@ class FakeProvider:
     policy = RetryPolicy()
 
 
-class FakeChunker:
-    def __init__(self, chunks: list[str]) -> None:
-        self.chunks = chunks
+class FakeParser(FakeProvider):
+    """Returns `pages` for any file, or raises `error`."""
 
-    async def chunk(self, content: bytes, filename: str) -> list[str]:
-        return list(self.chunks)
+    request_path = False
+
+    def __init__(self, pages: list[str] | None = None, error: Exception | None = None) -> None:
+        self.pages = pages if pages is not None else []
+        self.error = error
+        self.calls = 0
+
+    async def parse(self, content: bytes, filename: str) -> ParsedDocument:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return ParsedDocument(pages=list(self.pages))
+
+
+class FakeScanner(FakeProvider):
+    request_path = False
+
+    def __init__(self, clean: bool = True, error: Exception | None = None) -> None:
+        self.clean = clean
+        self.error = error
+
+    async def scan(self, content: bytes, filename: str) -> ScanResult:
+        if self.error is not None:
+            raise self.error
+        return ScanResult(clean=self.clean, signature=None if self.clean else "EICAR-Test-File")
 
 
 class FakeEmbedder(FakeProvider):
@@ -254,6 +278,8 @@ class FakeDocuments:
     def __init__(self) -> None:
         self.targets: dict[tuple[uuid.UUID, uuid.UUID], IndexTarget] = {}
         self.statuses: list[tuple[uuid.UUID, str, str | None]] = []
+        self.reasons: list[str | None] = []
+        self.pages: dict[uuid.UUID, int] = {}
         self.vanish_after_first_read = False
         self._reads = 0
 
@@ -277,10 +303,22 @@ class FakeDocuments:
         return self.targets.get((user_id, document_id))
 
     async def set_status(
-        self, user_id: uuid.UUID, document_id: uuid.UUID, status: str, error: str | None = None
+        self,
+        user_id: uuid.UUID,
+        document_id: uuid.UUID,
+        status: str,
+        error: str | None = None,
+        *,
+        reason: str | None = None,
+        pages: int | None = None,
     ) -> None:
-        if (user_id, document_id) in self.targets:
+        key = (user_id, document_id)
+        if key in self.targets:
             self.statuses.append((document_id, status, error))
+            self.reasons.append(reason)
+            if pages is not None:
+                self.pages[document_id] = pages
+            self.targets[key] = self.targets[key].model_copy(update={"status": status})
 
 
 class FakeConversations:
