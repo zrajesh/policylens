@@ -21,11 +21,20 @@ export function noLeftover(): Leftover {
 
 const NAME_MAX = 120
 const PUT_FAILED = "We couldn't upload the file. Check your connection and try again."
-const PUT_TIMED_OUT = 'The upload stopped making progress. Check your connection and try again.'
+const PUT_TIMED_OUT = 'The upload took too long. Check your connection and try again.'
 export const CANCELLED = 'Upload cancelled. Choose Retry to carry on, or pick another file.'
 
-// A PUT of up to 25 MB on a slow connection still finishes well inside this. Tests shorten it.
-export const uploadTimeouts = { putMs: 180_000 }
+// The PUT may take as long as the file needs at a slow upload speed (about 400 kbps, below Fast 3G), and
+// never less than `minPutMs`, but never longer than its signed link is valid. Tests shorten it.
+export const uploadTimeouts = { minPutMs: 180_000, slowBytesPerSecond: 48 * 1024 }
+
+export function putTimeoutMs(sizeBytes: number, expiresAt: string, now = Date.now()): number {
+  const { minPutMs, slowBytesPerSecond } = uploadTimeouts
+  const needed = Math.max(minPutMs, Math.ceil((sizeBytes / slowBytesPerSecond) * 1000))
+  const linkLeft = Date.parse(expiresAt) - now
+  // A link about to expire still gets a moment, so the attempt ends in a clear error rather than at once.
+  return Number.isFinite(linkLeft) ? Math.min(needed, Math.max(1_000, linkLeft)) : needed
+}
 const json = { 'Content-Type': 'application/json' }
 
 export async function sha256Hex(file: Blob): Promise<string> {
@@ -51,8 +60,8 @@ function refused(err: unknown): err is ApiError {
 
 // The file goes straight to storage on the signed link: no cookie, no API headers, only the signed ones.
 async function putToStorage(ticket: UploadTicket, file: File, signal?: AbortSignal): Promise<void> {
-  const { url, method, headers } = ticket.upload
-  const limit = deadline(uploadTimeouts.putMs, signal)
+  const { url, method, headers, expires_at: expiresAt } = ticket.upload
+  const limit = deadline(putTimeoutMs(file.size, expiresAt), signal)
   let res: Response
   try {
     res = await fetch(url, { method, headers, body: file, credentials: 'omit', signal: limit.signal })
@@ -66,34 +75,46 @@ async function putToStorage(ticket: UploadTicket, file: File, signal?: AbortSign
   if (!res.ok) throw new ApiError(PUT_FAILED, 0, 'upload_failed', null)
 }
 
-function complete(ticket: UploadTicket): Promise<UploadAccepted> {
-  return request<UploadAccepted>(`/api/v1/documents/${ticket.document_id}/complete`, { method: 'POST' })
+// An API call that Cancel can stop at once. A cancelled call's outcome is unknown, so it is resumed
+// like a dropped connection (status 0, never treated as a refusal).
+async function call<T>(path: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw new ApiError(CANCELLED, 0, 'cancelled', null)
+  try {
+    return await request<T>(path, { ...init, signal })
+  } catch (err) {
+    if (signal?.aborted) throw new ApiError(CANCELLED, 0, 'cancelled', null)
+    throw err
+  }
+}
+
+function complete(ticket: UploadTicket, signal?: AbortSignal): Promise<UploadAccepted> {
+  return call<UploadAccepted>(`/api/v1/documents/${ticket.document_id}/complete`, { method: 'POST' }, signal)
 }
 
 // Complete an upload an earlier attempt declared. Complete is idempotent, so a kept file is simply
 // confirmed; a file that never arrived is sent again. Null when that upload can't be finished.
 async function resume(ticket: UploadTicket, file: File, signal?: AbortSignal): Promise<UploadAccepted | null> {
   try {
-    return await complete(ticket)
+    return await complete(ticket, signal)
   } catch (err) {
     if (!refused(err)) throw err
     if (err.code !== 'upload_missing' || Date.parse(ticket.upload.expires_at) <= Date.now()) return null
   }
   await putToStorage(ticket, file, signal)
-  return complete(ticket)
+  return complete(ticket, signal)
 }
 
-async function policyFor(file: File, leftover: Leftover): Promise<Policy> {
+async function policyFor(file: File, leftover: Leftover, signal?: AbortSignal): Promise<Policy> {
   const body = JSON.stringify({ name: policyName(file) })
   if (leftover.policyId) {
     try {
-      return await request<Policy>(`/api/v1/policies/${leftover.policyId}`, { method: 'PATCH', headers: json, body })
+      return await call<Policy>(`/api/v1/policies/${leftover.policyId}`, { method: 'PATCH', headers: json, body }, signal)
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 404)) throw err
       leftover.policyId = null // removed meanwhile: add a new one
     }
   }
-  const made = await request<Policy>('/api/v1/policies', { method: 'POST', headers: json, body })
+  const made = await call<Policy>('/api/v1/policies', { method: 'POST', headers: json, body }, signal)
   leftover.policyId = made.id
   return made
 }
@@ -115,10 +136,11 @@ async function undo(policy: Policy, err: unknown, leftover: Leftover): Promise<v
 // Direct upload (1.9): add a policy, declare the file, PUT it to storage, then ask the API to check it.
 // A refused upload removes the policy it was added to, so it never uses one of the session's slots. An
 // attempt whose outcome is unknown undoes nothing: the next attempt resumes it (see Leftover).
-// Cancelling (`signal`) stops the PUT, the slow part; the outcome is then unknown, so it is resumed like
-// a dropped connection.
+// Cancelling (`signal`) stops the attempt at once, in any step (hashing, an API call or the PUT); the
+// outcome is then unknown, so it is resumed like a dropped connection.
 export async function uploadPdf(file: File, leftover: Leftover = noLeftover(), signal?: AbortSignal): Promise<UploadAccepted> {
   const sha256 = await sha256Hex(file)
+  if (signal?.aborted) throw new ApiError(CANCELLED, 0, 'cancelled', null)
   if (leftover.ticket && leftover.sha256 === sha256) {
     const resumed = await resume(leftover.ticket, file, signal)
     if (resumed) {
@@ -133,16 +155,14 @@ export async function uploadPdf(file: File, leftover: Leftover = noLeftover(), s
     leftover.policyId = null
   }
   leftover.ticket = null
-  const policy = await policyFor(file, leftover)
+  const policy = await policyFor(file, leftover, signal)
   try {
-    const ticket = await request<UploadTicket>(`/api/v1/policies/${policy.id}/documents`, {
-      method: 'POST',
-      headers: json,
-      body: JSON.stringify({ filename: file.name, size_bytes: file.size, sha256, content_type: contentType(file) }),
-    })
+    const declaration = { filename: file.name, size_bytes: file.size, sha256, content_type: contentType(file) }
+    const init = { method: 'POST', headers: json, body: JSON.stringify(declaration) }
+    const ticket = await call<UploadTicket>(`/api/v1/policies/${policy.id}/documents`, init, signal)
     Object.assign(leftover, { ticket, sha256 })
     await putToStorage(ticket, file, signal)
-    const accepted = await complete(ticket)
+    const accepted = await complete(ticket, signal)
     Object.assign(leftover, noLeftover())
     return accepted
   } catch (err) {

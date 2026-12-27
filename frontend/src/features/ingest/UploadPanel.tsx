@@ -58,7 +58,7 @@ export default function UploadPanel() {
         {state.kind === 'added' && <p>Added {file?.name ?? 'your file'}. We're reading it now.</p>}
         {state.kind === 'done' && (
           <p>
-            Read <span className="tabular">{state.ingested}</span> sections from {file?.name ?? 'your file'}.
+            Read <span className="tabular">{state.ingested}</span> {state.ingested === 1 ? 'section' : 'sections'} from {file?.name ?? 'your file'}.
           </p>
         )}
       </output>

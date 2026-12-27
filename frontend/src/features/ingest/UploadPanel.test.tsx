@@ -6,7 +6,7 @@ import { EVENT_ID, errorEnvelope, sampleTicket } from '@/mocks/handlers'
 import { server } from '@/mocks/server'
 import { renderWithQuery } from '@/test/render'
 import { timeouts } from '@/lib/api'
-import { sha256Hex, uploadTimeouts } from './api'
+import { putTimeoutMs, sha256Hex, uploadTimeouts } from './api'
 import UploadPanel from './UploadPanel'
 
 const pdf = () => new File(['%PDF-1.7 synthetic'], 'sample-policy.pdf', { type: 'application/pdf' })
@@ -371,8 +371,8 @@ describe('UploadPanel when cleaning up fails too', () => {
 
 describe('UploadPanel when the upload stalls', () => {
   it('ends a PUT that never answers in an error with a working Retry', async () => {
-    const saved = uploadTimeouts.putMs
-    uploadTimeouts.putMs = 60
+    const saved = { ...uploadTimeouts }
+    Object.assign(uploadTimeouts, { minPutMs: 60, slowBytesPerSecond: 1e9 })
     let stall = true
     server.use(
       http.put('/_sim/storage/*', async () => {
@@ -383,13 +383,13 @@ describe('UploadPanel when the upload stalls', () => {
     )
     try {
       const user = await uploadFile()
-      expect(await screen.findByRole('alert')).toHaveTextContent('stopped making progress')
+      expect(await screen.findByRole('alert')).toHaveTextContent('The upload took too long')
       expect(screen.getByRole('button', { name: 'Read policy' })).toBeEnabled()
       stall = false
       await user.click(screen.getByRole('button', { name: 'Retry' }))
       expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 5 sections')
     } finally {
-      uploadTimeouts.putMs = saved
+      Object.assign(uploadTimeouts, saved)
     }
   })
 
@@ -446,5 +446,57 @@ describe('UploadPanel when the upload stalls', () => {
     } finally {
       timeouts.requestMs = saved
     }
+  })
+
+  it.each([
+    ['adding the policy', 'post', '/api/v1/policies'],
+    ['declaring the file', 'post', '/api/v1/policies/:id/documents'],
+    ['completing the upload', 'post', '/api/v1/documents/:id/complete'],
+  ] as const)('Cancel ends the attempt at once while %s, and Retry carries on', async (_, method, path) => {
+    let stall = true
+    const handlers = { post: http.post }
+    server.use(
+      handlers[method](path, async () => {
+        if (stall) await delay('infinite')
+        if (path === '/api/v1/policies') return HttpResponse.json({ id: 'policy-1' }, { status: 201 })
+        if (path.endsWith('/documents')) return HttpResponse.json(sampleTicket, { status: 201 })
+        return HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 })
+      }),
+      http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 3 } })),
+    )
+    const user = await uploadFile()
+    const started = Date.now()
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Upload cancelled')
+    expect(Date.now() - started).toBeLessThan(2_000)
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+    stall = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 3 sections')
+  })
+})
+
+const inTenMinutes = (now: number) => new Date(now + 10 * 60_000).toISOString()
+const MB = 1024 * 1024
+
+describe('putTimeoutMs', () => {
+  it('gives a large file the time it needs on a slow link (Fast 3G is about 94 KB/s up)', () => {
+    const now = Date.parse('2026-12-27T10:00:00Z')
+    for (const size of [20 * MB, 25 * MB]) {
+      const fast3g = (size / (94 * 1024)) * 1000
+      expect(putTimeoutMs(size, inTenMinutes(now), now)).toBeGreaterThan(fast3g * 1.3)
+    }
+  })
+
+  it('never goes below the minimum for small files', () => {
+    const now = Date.now()
+    expect(putTimeoutMs(10_000, inTenMinutes(now), now)).toBe(uploadTimeouts.minPutMs)
+  })
+
+  it('never outlasts the signed link', () => {
+    const now = Date.parse('2026-12-27T10:00:00Z')
+    expect(putTimeoutMs(25 * MB, new Date(now + 60_000).toISOString(), now)).toBe(60_000)
+    expect(putTimeoutMs(25 * MB, new Date(now - 5_000).toISOString(), now)).toBe(1_000)
+    expect(putTimeoutMs(25 * MB, 'not a date', now)).toBeGreaterThan(uploadTimeouts.minPutMs)
   })
 })

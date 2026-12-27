@@ -34,7 +34,7 @@ export const sampleTicket = {
     url: '/_sim/storage/documents/abc.pdf?method=PUT&expires=1798000000&sig=test',
     method: 'PUT',
     headers: { 'Content-Type': 'application/pdf' },
-    expires_at: '2026-12-26T10:10:00+00:00',
+    expires_at: '2099-01-01T00:10:00+00:00',
   },
 }
 
@@ -44,6 +44,7 @@ export const handlers = [
   http.delete('/api/v1/session', () => new HttpResponse(null, { status: 204 })),
   // Direct upload (1.9): add a policy, declare the file, PUT it to storage, complete.
   http.post('/api/v1/policies', () => HttpResponse.json(samplePolicy, { status: 201 })),
+  http.patch('/api/v1/policies/:id', ({ params }) => HttpResponse.json({ ...samplePolicy, id: String(params.id) })),
   http.delete('/api/v1/policies/:id', () => new HttpResponse(null, { status: 204 })),
   http.post('/api/v1/policies/:id/documents', () => HttpResponse.json(sampleTicket, { status: 201 })),
   http.put('/_sim/storage/*', () => new HttpResponse(null, { status: 200 })),

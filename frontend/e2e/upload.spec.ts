@@ -24,7 +24,7 @@ test('a policy PDF uploads straight to storage and is read', async ({ page }) =>
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your policies')
   await page.getByLabel('Policy PDF', { exact: true }).setInputFiles({ name: 'star-health.pdf', mimeType: 'application/pdf', buffer: file })
   await page.getByRole('button', { name: 'Read policy' }).click()
-  await expect(page.getByText(/sections from star-health\.pdf/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/sections? from star-health\.pdf/)).toBeVisible({ timeout: 30_000 })
 
   // One PUT, to storage; the API saw only small JSON bodies. "ready" below shows every byte arrived.
   expect(storagePuts).toHaveLength(1)
@@ -55,7 +55,7 @@ test('the same file twice is reported as a duplicate', async ({ page }) => {
   const input = page.getByLabel('Policy PDF', { exact: true })
   await input.setInputFiles({ name: 'wording.pdf', mimeType: 'application/pdf', buffer: file })
   await page.getByRole('button', { name: 'Read policy' }).click()
-  await expect(page.getByText(/sections from wording\.pdf/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/sections? from wording\.pdf/)).toBeVisible({ timeout: 30_000 })
   await input.setInputFiles({ name: 'wording copy.pdf', mimeType: 'application/pdf', buffer: file })
   await page.getByRole('button', { name: 'Read policy' }).click()
   await expect(page.getByRole('alert')).toContainText("You've already added this file")
@@ -78,7 +78,7 @@ test('a failed upload to storage can be retried', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText("We couldn't upload the file")
   failPut = false
   await page.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByText(/sections from retry\.pdf/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/sections? from retry\.pdf/)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
@@ -108,7 +108,7 @@ test('dropping offline during the upload, again and again, never uses up the pol
   await backOnlineAndRetry()
   await backOnlineAndRetry()
   await backOnlineAndRetry()
-  await expect(page.getByText(/sections from flaky\.pdf/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/sections? from flaky\.pdf/)).toBeVisible({ timeout: 30_000 })
   const session = await page.request.get('/api/v1/session')
   expect(((await session.json()) as { policy_count: number }).policy_count).toBe(1)
   const listed = await page.request.get('/api/v1/policies')
@@ -134,7 +134,7 @@ test('a lost complete response never deletes the kept policy, and Retry finishes
   await expect(page.getByRole('alert')).toBeVisible()
   await context.setOffline(false)
   await page.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByText(/(Added|sections from) net\.pdf/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/(Added|sections? from) net\.pdf/)).toBeVisible({ timeout: 30_000 })
   const listed = await page.request.get('/api/v1/policies')
   expect(((await listed.json()) as { items: { name: string }[] }).items).toEqual([expect.objectContaining({ name: 'net' })])
 })
@@ -162,7 +162,7 @@ test('after a lost complete response, choosing a different file never touches th
   // Another PDF: a policy of its own, not merged into the first.
   await input.setInputFiles({ name: 'second.pdf', mimeType: 'application/pdf', buffer: unique('Day care procedures are covered.') })
   await page.getByRole('button', { name: 'Read policy' }).click()
-  await expect(page.getByText(/(Added|sections from) second\.pdf/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/(Added|sections? from) second\.pdf/)).toBeVisible({ timeout: 30_000 })
 
   const listed = await page.request.get('/api/v1/policies')
   const names = ((await listed.json()) as { items: { name: string }[] }).items.map(({ name }) => name).toSorted()
@@ -186,7 +186,35 @@ test('an upload in progress can be cancelled, and Retry carries on without anoth
   await expect(page.getByRole('alert')).toContainText('Upload cancelled')
   hold = false
   await page.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByText(/(Added|sections from) slow\.pdf/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/(Added|sections? from) slow\.pdf/)).toBeVisible({ timeout: 30_000 })
+  const listed = await page.request.get('/api/v1/policies')
+  expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(1)
+})
+
+test('Cancel ends an attempt at once while an API call is stalled, and Retry finishes it', async ({ page }) => {
+  let hold = true
+  await page.route('**/api/v1/documents/*/complete', async (route) => {
+    if (hold) return // the API never answers until cancelled
+    return route.continue()
+  })
+  await page.goto('/policies')
+  await page.getByLabel('Policy PDF', { exact: true }).setInputFiles({
+    name: 'stalled.pdf',
+    mimeType: 'application/pdf',
+    buffer: unique('Ambulance cover up to 3000 rupees.'),
+  })
+  await page.getByRole('button', { name: 'Read policy' }).click()
+  const cancel = page.getByRole('button', { name: 'Cancel' })
+  await expect(cancel).toBeVisible()
+  // Give the PUT time to finish, so the attempt is waiting on complete.
+  await page.waitForRequest('**/api/v1/documents/*/complete')
+  const pressed = Date.now()
+  await cancel.click()
+  await expect(page.getByRole('alert')).toContainText('Upload cancelled', { timeout: 3_000 })
+  expect(Date.now() - pressed).toBeLessThan(3_000)
+  hold = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByText(/(Added|sections? from) stalled\.pdf/)).toBeVisible({ timeout: 30_000 })
   const listed = await page.request.get('/api/v1/policies')
   expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(1)
 })
