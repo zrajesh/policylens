@@ -61,6 +61,8 @@ def body_for(method: str, path: str) -> dict[str, Any]:
         # A direct-upload declaration (1.9) of a file nobody has added yet.
         digest = hashlib.sha256(uuid.uuid4().bytes).hexdigest()
         return {"json": {"filename": "p.pdf", "size_bytes": 1000, "sha256": digest, "content_type": "application/pdf"}}
+    if path.endswith("/messages"):
+        return {"json": {"question": "Is it covered?"}}
     if method == "PATCH" and "/policies/" in path:
         return {"json": {"name": "Renamed policy"}}
     if method in {"POST", "PUT", "PATCH"}:
