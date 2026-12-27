@@ -15,11 +15,11 @@ test('the disclaimer stays in view on Ask', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Ask about your policy' })).toBeVisible()
   await inView(page)
 
-  // Make the page long, then scroll to the end: the note is still in view.
+  // Make the Ask page long (as a long conversation would), then scroll to the end: the note is still in view.
   await page.evaluate(() => {
     const filler = document.createElement('div')
     filler.style.height = '3000px'
-    document.querySelector('#main')?.append(filler)
+    document.querySelector('#main h1')?.parentElement?.append(filler)
   })
   await page.mouse.wheel(0, 4000)
   await page.waitForFunction(() => window.scrollY > 1000)

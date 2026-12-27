@@ -5,7 +5,9 @@ being the caller's, storing the question), so refusals are ordinary HTTP errors.
 answer's events: what it is doing, the summary piece by piece as the model writes it, the verified
 answer contract, and its timings.
 
-Pipeline: safety check (a pass-through until 1.19), rewrite a follow-up into a standalone question,
+Pipeline: safety check (1.19: an emergency is answered with 112 and skips everything else; a request
+for medical advice is redirected; no answer carries medical advice, even while it streams), rewrite a
+follow-up into a standalone question,
 retrieve the caller's own chunks only (user id, the conversation's policy, and each ready document at
 its current version), generate, then verify every citation against its passage; an answer that fails
 verification becomes unclear. Nothing about the question or the answer is logged, only timings and
@@ -26,7 +28,9 @@ from policylens.domain.answers import (
     Passage,
     SummaryStream,
     answer_messages,
+    emergency,
     finalize,
+    guarded,
     parse_reply,
     refusal,
     rewrite_messages,
@@ -34,6 +38,7 @@ from policylens.domain.answers import (
 from policylens.domain.errors import NotFound, UpstreamUnavailable
 from policylens.domain.models import AnonymousSession, NewQuestion, OwnedConversation, StreamedAnswer
 from policylens.domain.ports import LLM, AnswerSources, Conversations, Embedder, VectorStore
+from policylens.domain.safety import MEDICAL_REDIRECT, SafeSummary, classify
 from policylens.services.limits import UsageLimits
 
 log = logging.getLogger("policylens.answers")
@@ -78,6 +83,13 @@ class Failed:
 
 
 AnswerEvent = Status | Token | Final | Done | Failed
+
+
+@dataclass
+class _Written:
+    contract: AnswerContract | None = None
+    downgraded: bool = False
+    first_token: float | None = None
 
 
 @dataclass(frozen=True)
@@ -132,6 +144,12 @@ class AnswerService:
     async def run(self, prepared: Prepared) -> AsyncIterator[AnswerEvent]:
         user_id = prepared.session.user_id
         yield Status("checking")
+        safety = classify(prepared.text)
+        if safety == "emergency":
+            async for event in self._emergency(prepared):
+                yield event
+            return
+        medical = safety == "medical_advice"
         earlier = await self._conversations.earlier_questions(
             user_id, prepared.conversation.id, prepared.question.message_id, EARLIER_QUESTIONS
         )
@@ -145,27 +163,12 @@ class AnswerService:
         except UpstreamUnavailable:
             yield Failed("upstream_unavailable", FAILED_MESSAGE)
             return
-        first_token: float | None = None
-        if not passages:
-            contract, downgraded = refusal(NO_POLICY_SUMMARY), False
-            first_token = self._clock()
-            for word in _words(contract.summary):
-                yield Token(word)
-        else:
-            sections = tuple(dict.fromkeys(p.section for p in passages if p.section))
-            yield Status("writing", sections)
-            reply = SummaryStream()
-            try:
-                async for piece in self._llm.stream(answer_messages(question, passages), ANSWER_MAX_TOKENS, 0.1):
-                    shown = reply.feed(piece)
-                    if shown:
-                        first_token = first_token or self._clock()
-                        yield Token(shown)
-            except UpstreamUnavailable:
-                yield Failed("upstream_unavailable", FAILED_MESSAGE)
-                return
-            yield Status("verifying")
-            contract, downgraded = finalize(parse_reply(reply.text), passages)
+        written = _Written()
+        async for event in self._write(question, passages, medical, written):
+            yield event
+        if written.contract is None:
+            return
+        contract, downgraded, first_token = written.contract, written.downgraded, written.first_token
         ttft_ms = max(0, round(((first_token or self._clock()) - prepared.started) * 1000))
         total_ms = self._ms(prepared.started)
         # Every policy the answer drew from: deleting one of them deletes the answer.
@@ -196,6 +199,79 @@ class AnswerService:
                 "citations": len(contract.citations),
                 "passages": len(passages),
                 "downgraded": downgraded,
+                "stored": message_id is not None,
+            },
+        )
+        yield Final(message_id, contract)
+        yield Done(message_id, ttft_ms, total_ms)
+
+    async def _write(
+        self, question: str, passages: list[Passage], medical: bool, out: "_Written"
+    ) -> AsyncIterator[AnswerEvent]:
+        """Stream the summary and leave the guarded, verified contract in `out` (None after a failure)."""
+        safe = SafeSummary()
+        if medical:
+            out.first_token = self._clock()
+            yield Token(MEDICAL_REDIRECT + " ")
+        if not passages:
+            out.contract = guarded(refusal(NO_POLICY_SUMMARY), medical)
+            out.first_token = out.first_token or self._clock()
+            for word in _words(out.contract.summary.removeprefix(MEDICAL_REDIRECT + " ")):
+                yield Token(word)
+            return
+        sections = tuple(dict.fromkeys(p.section for p in passages if p.section))
+        yield Status("writing", sections)
+        reply = SummaryStream()
+        try:
+            async for piece in self._llm.stream(answer_messages(question, passages), ANSWER_MAX_TOKENS, 0.1):
+                # Only whole sentences free of medical advice are shown as they are written.
+                shown = safe.feed(reply.feed(piece))
+                if shown:
+                    out.first_token = out.first_token or self._clock()
+                    yield Token(shown)
+        except UpstreamUnavailable:
+            yield Failed("upstream_unavailable", FAILED_MESSAGE)
+            return
+        rest = safe.flush()
+        if rest:
+            out.first_token = out.first_token or self._clock()
+            yield Token(rest)
+        yield Status("verifying")
+        contract, out.downgraded = finalize(parse_reply(reply.text), passages)
+        out.contract = guarded(contract, medical)
+
+    async def _emergency(self, prepared: Prepared) -> AsyncIterator[AnswerEvent]:
+        """Emergency numbers at once: nothing is retrieved or generated."""
+        contract = emergency(prepared.text)
+        first_token = self._clock()
+        for word in _words(contract.summary):
+            yield Token(word)
+        ttft_ms = max(0, round((first_token - prepared.started) * 1000))
+        total_ms = self._ms(prepared.started)
+        message_id = await self._conversations.add_streamed_answer(
+            prepared.session.user_id,
+            prepared.question,
+            StreamedAnswer(
+                summary=contract.summary,
+                details={
+                    "answer": contract.model_dump(mode="json"),
+                    "downgraded": False,
+                    "ttft_ms": ttft_ms,
+                    "passages": 0,
+                },
+                policy_ids=[],
+                model=None,
+                prompt_version=PROMPT_VERSION,
+                latency_ms=total_ms,
+            ),
+        )
+        log.info(
+            "answer streamed",
+            extra={
+                "ttft_ms": ttft_ms,
+                "total_ms": total_ms,
+                "verdict": contract.verdict,
+                "safety": "emergency",
                 "stored": message_id is not None,
             },
         )

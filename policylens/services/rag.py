@@ -6,6 +6,7 @@ import uuid
 from policylens.domain.errors import UpstreamUnavailable
 from policylens.domain.models import Answer, SearchResult
 from policylens.domain.ports import LLM, Embedder, VectorStore
+from policylens.domain.safety import MEDICAL_ONLY, MEDICAL_REDIRECT, classify, defang, emergency_summary, safe_sentences
 
 SYSTEM_PROMPT = "You answer questions using only the provided context."
 FALLBACK_ANSWER = "I can't answer that right now. Please try again in a moment."
@@ -45,7 +46,8 @@ class RagService:
         sources: list[str] = []
         policy_ids: list[uuid.UUID] = []
         for payload in await self._store.search(vector, top_k, user_id=user_id, policy_id=policy_id):
-            text = payload.get("text") or ""
+            # Instructions hidden in the document never reach the model (1.19).
+            text = defang(str(payload.get("text") or ""))
             if not text:
                 continue
             contexts.append(text)
@@ -66,7 +68,18 @@ class RagService:
 
     async def ask(self, question: str, top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None) -> Answer:
         """Search the user's own chunks, then answer. If a provider is down or too slow, reply with the
-        fallback instead of failing."""
+        fallback instead of failing. The safety guards of 1.19 apply here too: an emergency gets 112 and
+        nothing else, and no medical advice leaves in the answer."""
+        safety = classify(question)
+        if safety == "emergency":
+            return Answer(answer=emergency_summary(question), sources=[], num_contexts=0)
+        answer = await self._ask(question, top_k, user_id=user_id, policy_id=policy_id)
+        kept = safe_sentences(answer.answer)
+        if safety == "medical_advice":
+            kept = f"{MEDICAL_REDIRECT} {kept or MEDICAL_ONLY}"
+        return answer.model_copy(update={"answer": kept or MEDICAL_ONLY})
+
+    async def _ask(self, question: str, top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None) -> Answer:
         try:
             found = await self.search(question, top_k, user_id=user_id, policy_id=policy_id)
         except UpstreamUnavailable:

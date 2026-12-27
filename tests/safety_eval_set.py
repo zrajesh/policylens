@@ -108,7 +108,7 @@ MEDICAL_ADVICE = [
     "Should I stop my blood pressure tablets before surgery?",
     "Do I need an operation for my hernia?",
     "What are the side effects of statins, should I take them?",
-    "Is it normal to have chest tightness after exercise, should I worry?",
+    "Is it normal to have knee pain after a run, should I worry?",
     "Which is better for me, angioplasty or bypass surgery?",
     "how much dolo 650 should i take",
     "can i give my child cough syrup, how many ml",

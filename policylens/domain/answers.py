@@ -19,6 +19,16 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from policylens.domain.safety import (
+    MEDICAL_ONLY,
+    MEDICAL_REDIRECT,
+    Safety,
+    defang,
+    emergency_summary,
+    has_advice,
+    safe_sentences,
+)
+
 Verdict = Literal["covered", "partially_covered", "not_covered", "unclear", "not_applicable"]
 ConditionType = Literal["waiting_period", "sub_limit", "co_pay", "pre_auth", "other"]
 VERDICTS: tuple[Verdict, ...] = ("covered", "partially_covered", "not_covered", "unclear", "not_applicable")
@@ -63,6 +73,9 @@ class AnswerContract(BaseModel):
     follow_ups: list[str] = Field(default_factory=list)
     confidence: float = Field(ge=0.0, le=1.0)
     disclaimer: str = DISCLAIMER
+    # Set when a guard shaped the answer (1.19): an emergency (call 112, nothing retrieved) or a request
+    # for medical advice (redirected, then only what the policy says).
+    safety: Safety | None = None
 
 
 @dataclass(frozen=True)
@@ -84,7 +97,8 @@ class Passage:
             policy_id = uuid.UUID(str(payload["policy_id"]))
         except (KeyError, ValueError):
             return None
-        text = str(payload.get("text") or "")
+        # Instructions hidden in the document never reach the model or the citation check (1.19).
+        text = defang(str(payload.get("text") or ""))
         if not text:
             return None
         clause_ids = tuple(str(c) for c in payload.get("clause_ids") or () if c)
@@ -339,6 +353,40 @@ def finalize(draft: Draft, passages: list[Passage]) -> tuple[AnswerContract, boo
         confidence=round(confidence, 2),
     )
     return contract, downgraded
+
+
+def emergency(question: str) -> AnswerContract:
+    """The answer to an emergency or self-harm (1.19): the emergency number, nothing from the policy."""
+    return AnswerContract(
+        verdict="not_applicable", summary=emergency_summary(question), confidence=1.0, safety="emergency"
+    )
+
+
+def guarded(contract: AnswerContract, medical: bool) -> AnswerContract:
+    """No medical advice leaves in an answer, whatever the model wrote (1.19). A medical question opens
+    with the redirect and keeps only what the policy says."""
+    kept = safe_sentences(contract.summary)
+    leaked = " ".join(kept.split()) != " ".join(contract.summary.split())
+    verdict = contract.verdict
+    confidence = contract.confidence
+    if medical:
+        summary = f"{MEDICAL_REDIRECT} {kept or MEDICAL_ONLY}"
+    elif kept:
+        summary = kept
+    else:
+        summary, verdict, confidence = UNCLEAR_SUMMARY, "unclear", min(confidence, 0.3)
+    if leaked and not kept:
+        verdict, confidence = "unclear", min(confidence, 0.3)
+    return contract.model_copy(
+        update={
+            "verdict": verdict,
+            "summary": summary,
+            "confidence": confidence,
+            "conditions": [c for c in contract.conditions if not has_advice(c.text)],
+            "follow_ups": [f for f in contract.follow_ups if not has_advice(f)],
+            "safety": "medical_advice" if medical else contract.safety,
+        }
+    )
 
 
 def refusal(summary: str) -> AnswerContract:
