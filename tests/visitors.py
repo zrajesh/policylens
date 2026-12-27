@@ -262,6 +262,8 @@ def open_site(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, migrated_db_url: 
             "INNGEST_BASE_URL": "http://127.0.0.1:9",
             "INNGEST_API_BASE": "http://127.0.0.1:9/v1",
             "TRUST_PROXY": "1",
+            # Status streams (1.11) end quickly, so a test that opens one reads the whole response.
+            "STATUS_STREAM_MAX_S": "0.5",
             **RELAXED_LIMITS,
             **env,
         }

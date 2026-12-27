@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
+import { DOCUMENTS_KEY } from '@/features/library/api'
 import { SESSION_KEY } from '@/features/session/api'
 import { isDone, runQuery, type RunRequest } from '@/lib/runs'
 import { noLeftover, uploadPdf, type IngestOutput, type Leftover } from './api'
@@ -35,6 +36,8 @@ export default function useIngest() {
       else setRun({ eventId, startedAt: Date.now() })
       // The session's policy count changed.
       void queryClient.invalidateQueries({ queryKey: SESSION_KEY })
+      // The library shows it at once, even before the status stream reports it.
+      void queryClient.invalidateQueries({ queryKey: DOCUMENTS_KEY })
     },
   })
   const { data: status, error: runError } = useQuery(runQuery(run))

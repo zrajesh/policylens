@@ -85,6 +85,10 @@ class Settings:
     # Production mode (signed requests) unless dev mode is asked for explicitly.
     inngest_dev: bool = field(default_factory=lambda: _env("INNGEST_DEV", "0") == "1")
     inngest_base_url: str | None = field(default_factory=lambda: _secret("INNGEST_BASE_URL"))
+    # Processing status stream (1.11): how often it checks the session's documents, and how long one
+    # stream lasts before the browser reconnects.
+    status_poll_s: float = field(default_factory=lambda: _env_float("STATUS_POLL_S", 1.0))
+    status_stream_max_s: float = field(default_factory=lambda: _env_float("STATUS_STREAM_MAX_S", 300.0))
     health_timeout_s: float = field(default_factory=lambda: float(_env("HEALTH_TIMEOUT_S", "1.0")))
     embed_model: str = field(default_factory=lambda: _env("EMBED_MODEL", "text-embedding-3-small"))
     embed_dim: int = field(default_factory=lambda: _env_int("EMBED_DIM", 1536))

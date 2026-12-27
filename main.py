@@ -26,6 +26,7 @@ from policylens.repositories.resources import (
     SqlConversationRepository,
     SqlDocumentRepository,
     SqlDocumentRetries,
+    SqlDocumentStatuses,
     SqlDocumentUploads,
     SqlPolicyFields,
     SqlPolicyLibrary,
@@ -40,6 +41,7 @@ from policylens.services.policies import PolicyService
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService
 from policylens.services.sessions import SessionService
+from policylens.services.statuses import DocumentStatusService
 from policylens.services.summary import SummaryService
 from policylens.services.uploads import DOCUMENT_UPLOADED, RetryService, UploadService
 from policylens.workflows import build_functions, build_inngest_client
@@ -110,6 +112,9 @@ def create_app(settings: Settings) -> FastAPI:
     queries = QueryService(queue, limits, conversations)
     summaries = SummaryService(SqlPolicyFields(db))
     policies = PolicyService(SqlPolicyLibrary(db), storage, vectors, settings.session_policy_limit)
+    statuses = DocumentStatusService(
+        SqlDocumentStatuses(db), poll_s=settings.status_poll_s, max_s=settings.status_stream_max_s
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -132,7 +137,17 @@ def create_app(settings: Settings) -> FastAPI:
     }
     health = partial(check_health, settings.service_name, probes)
     app.include_router(
-        build_router(health, sessions, uploads, retries, queries, policies, summaries, settings.trust_proxy),
+        build_router(
+            health,
+            sessions,
+            uploads,
+            retries,
+            queries,
+            policies,
+            summaries,
+            statuses,
+            settings.trust_proxy,
+        ),
         prefix="/api/v1",
     )
     if isinstance(storage, SimulatedStorage):

@@ -2,6 +2,7 @@ import { createRootRouteWithContext, createRoute, createRouter, redirect } from 
 import type { QueryClient } from '@tanstack/react-query'
 import AskPanel from '@/features/ask/AskPanel'
 import UploadPanel from '@/features/ingest/UploadPanel'
+import PolicyLibrary from '@/features/library/PolicyLibrary'
 import PrivacyNotice from '@/features/session/PrivacyNotice'
 import YourData from '@/features/session/YourData'
 import AppShell from '@/features/shell/AppShell'
@@ -132,6 +133,7 @@ const appRoutes = [
     component: () => (
       <Page title="Your policies" description="Add your policy PDF and ask anything about it.">
         <UploadPanel />
+        <PolicyLibrary />
       </Page>
     ),
   }),

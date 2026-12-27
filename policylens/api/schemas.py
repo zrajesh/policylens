@@ -130,3 +130,24 @@ class PolicySummaryOut(BaseModel):
     confidence_threshold: float
     # Card order; empty until the policy's document has been read.
     fields: list[SummaryFieldOut]
+
+
+class DocumentStatusOut(BaseModel):
+    id: uuid.UUID
+    policy_id: uuid.UUID
+    policy_name: str
+    filename: str | None
+    # awaiting_upload, uploaded, scanning, parsing, indexing, ready or failed.
+    status: str
+    # Why it failed, in plain words; null unless failed.
+    error: str | None
+    # Whether POST /documents/{id}/retry can read it again.
+    retryable: bool
+    pages: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DocumentListOut(BaseModel):
+    # Newest first.
+    items: list[DocumentStatusOut]

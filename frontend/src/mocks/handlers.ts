@@ -51,6 +51,19 @@ export const handlers = [
   http.post('/api/v1/documents/:id/complete', () =>
     HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 }),
   ),
+  // Processing status (1.11): an empty library, and a status stream that sends it once and stays open.
+  http.get('/api/v1/documents', () => HttpResponse.json({ items: [] })),
+  http.get('/api/v1/documents/events', () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('retry: 3000\n\nevent: documents\ndata: {"items":[]}\n\n'))
+      },
+    })
+    return new HttpResponse(body, { headers: { 'Content-Type': 'text/event-stream' } })
+  }),
+  http.post('/api/v1/documents/:id/retry', ({ params }) =>
+    HttpResponse.json({ event_id: EVENT_ID, policy_id: 'policy-1', document_id: String(params.id) }, { status: 202 }),
+  ),
   http.post('/api/v1/query', () => HttpResponse.json({ event_id: EVENT_ID }, { status: 202 })),
   http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: sampleAnswer })),
 ]

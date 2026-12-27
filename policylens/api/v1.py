@@ -5,10 +5,11 @@ Session routes sit on a router whose route class checks the session first (api/a
 receive it through the `CurrentSession` dependency.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
 from policylens.api.auth import (
     SESSION_COOKIE,
@@ -18,6 +19,7 @@ from policylens.api.auth import (
     set_session_cookie,
 )
 from policylens.api.schemas import (
+    DocumentListOut,
     PolicyNameIn,
     PolicyOut,
     PolicyPageOut,
@@ -31,10 +33,12 @@ from policylens.api.schemas import (
     UploadTicketOut,
 )
 from policylens.core.logging import request_id_var
+from policylens.domain.errors import Unauthenticated
 from policylens.domain.models import AnonymousSession, SessionSummary
 from policylens.services.policies import CURSOR_MAX, PAGE_DEFAULT, PAGE_MAX, PolicyService, parse_policy_id
 from policylens.services.query import QueryService
 from policylens.services.sessions import SessionService
+from policylens.services.statuses import RECONNECT_MS, DocumentStatusService, Snapshot
 from policylens.services.summary import SummaryService
 from policylens.services.uploads import RetryService, UploadService, parse_document_id
 
@@ -119,6 +123,45 @@ def _add_upload_routes(
         return UploadAccepted.model_validate(accepted.model_dump())
 
 
+def _add_status_routes(
+    router: APIRouter,
+    statuses: DocumentStatusService,
+    sessions: SessionService,
+    current: Callable[..., Awaitable[AnonymousSession]],
+) -> None:
+    CurrentSession = Annotated[AnonymousSession, Depends(current)]
+
+    # Processing status (1.11): the library, and the same list live over server-sent events.
+    @router.get("/documents", response_model=DocumentListOut)
+    async def list_documents(session: CurrentSession) -> DocumentListOut:
+        found = await statuses.list(session)
+        return DocumentListOut.model_validate(found.model_dump())
+
+    @router.get("/documents/events", response_class=StreamingResponse)
+    async def document_events(request: Request, session: CurrentSession) -> StreamingResponse:
+        token = request.cookies.get(SESSION_COOKIE)
+
+        async def still_live() -> bool:
+            try:
+                found = await sessions.authenticate(token)
+            except Unauthenticated:
+                return False
+            return found.id == session.id
+
+        async def body() -> AsyncIterator[str]:
+            yield f"retry: {RECONNECT_MS}\n\n"
+            async for item in statuses.stream(session, still_live):
+                if isinstance(item, Snapshot):
+                    data = DocumentListOut.model_validate(item.documents.model_dump()).model_dump_json()
+                    yield f"event: documents\ndata: {data}\n\n"
+                else:
+                    yield ": keep-alive\n\n"
+
+        # no-store: never cached; X-Accel-Buffering: a proxy passes each event on at once.
+        headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        return StreamingResponse(body(), media_type="text/event-stream", headers=headers)
+
+
 def build_router(
     health: Callable[[], Awaitable[dict[str, object]]],
     sessions: SessionService,
@@ -127,6 +170,7 @@ def build_router(
     queries: QueryService,
     policies: PolicyService,
     summaries: SummaryService,
+    statuses: DocumentStatusService,
     trust_proxy: bool = False,
 ) -> APIRouter:
     guard = session_guard(sessions)
@@ -173,6 +217,8 @@ def build_router(
     async def run_status(event_id: str, session: CurrentSession) -> RunStatus:
         state = await queries.run_state(session, event_id)
         return RunStatus(status=state.status, output=state.output)
+
+    _add_status_routes(private, statuses, sessions, guard.current)
 
     # Upload routes first: the cross-session test calls routes in order, and DELETE /policies/{id} last.
     _add_upload_routes(private, uploads, retries, guard.current, ip)

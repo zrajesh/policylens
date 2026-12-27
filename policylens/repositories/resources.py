@@ -25,6 +25,7 @@ from policylens.domain.errors import (
 from policylens.domain.models import (
     Acceptance,
     Answer,
+    DocumentStatusView,
     ExistingDocument,
     IndexTarget,
     NewQuestion,
@@ -733,6 +734,62 @@ class SqlDocumentRepository:
             )
             if policy_id is not None:
                 await _derive_policy_status(s, user_id, policy_id)
+
+
+# What a document's status says when Retry can read it again: only a reading that failed, and not an
+# unsafe file (reason "unsafe") or an upload that never finished (no reason).
+_RETRYABLE_REASONS = ("parse_failed", "unreadable", "index_failed")
+
+
+class SqlDocumentStatuses:
+    """Documents as the library shows them (1.11), always through their owner."""
+
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self._sessions = sessions
+
+    async def for_user(self, user_id: uuid.UUID, *, limit: int) -> list[DocumentStatusView]:
+        # An upload whose link ran out is shown as the failure it becomes at the next cap check, so the
+        # library never shows "uploading" for a file that can no longer arrive.
+        expired = (Document.status == AWAITING_UPLOAD) & (Document.upload_expires_at <= func.now())
+        query = (
+            select(
+                Document.id,
+                Document.policy_id,
+                Policy.name.label("policy_name"),
+                Document.filename,
+                Document.status,
+                Document.error,
+                Document.error_reason,
+                Document.pages,
+                Document.created_at,
+                Document.updated_at,
+                expired.label("expired"),
+            )
+            .join(Policy, (Policy.id == Document.policy_id) & (Policy.user_id == user_id))
+            .where(Document.user_id == user_id)
+            .order_by(Document.created_at.desc(), Document.id.desc())
+            .limit(limit)
+        )
+        async with self._sessions() as s:
+            rows = (await s.execute(query)).all()
+        return [_status_view(row) for row in rows]
+
+
+def _status_view(row: Any) -> DocumentStatusView:
+    status = FAILED if row.expired else row.status
+    error = LINK_EXPIRED_MESSAGE if row.expired else row.error if status == FAILED else None
+    return DocumentStatusView(
+        id=row.id,
+        policy_id=row.policy_id,
+        policy_name=row.policy_name,
+        filename=row.filename,
+        status=status,
+        error=error,
+        retryable=status == FAILED and not row.expired and row.error_reason in _RETRYABLE_REASONS,
+        pages=row.pages,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
 
 
 class SqlConversationRepository:

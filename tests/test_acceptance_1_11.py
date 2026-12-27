@@ -49,7 +49,7 @@ def snapshots(body: str) -> list[list[dict[str, Any]]]:
 
 
 def statuses(snaps: list[list[dict[str, Any]]], document_id: str) -> list[str]:
-    seen = []
+    seen: list[str] = []
     for items in snaps:
         for item in items:
             if item["id"] == document_id and (not seen or seen[-1] != item["status"]):
@@ -60,7 +60,9 @@ def statuses(snaps: list[list[dict[str, Any]]], document_id: str) -> list[str]:
 # 1. Status updates appear live without refresh.
 
 
-async def test_status_changes_stream_live_from_upload_to_ready(open_site: OpenSite, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_status_changes_stream_live_from_upload_to_ready(
+    open_site: OpenSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async with open_site(**FAST_STREAM) as site:
         parser = site.app.state.providers.parser
         real = parser.parse

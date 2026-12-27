@@ -63,7 +63,7 @@ test('a document that could not be read shows why, and Retry reads it again', as
   expect(done.status()).toBe(202)
   const item = library.getByRole('listitem', { name: /scan/ })
   await expect(item).toContainText("Couldn't read", { timeout: 15_000 })
-  await expect(item.getByText(/couldn.t read|try a clearer copy|no text/i)).toBeVisible()
+  await expect(item.getByText("We couldn't read this file. It may be scanned at low quality. Try a clearer copy.")).toBeVisible()
 
   const retried = page.waitForResponse((res) => /\/api\/v1\/documents\/[^/]+\/retry$/.test(new URL(res.url()).pathname))
   await item.getByRole('button', { name: 'Retry reading scan.pdf' }).click()
@@ -77,7 +77,7 @@ test('a document that could not be read shows why, and Retry reads it again', as
 })
 
 test('the library shows a skeleton while it loads, and an error with a working Retry', async ({ page }) => {
-  let release: () => void = () => {}
+  let release: (() => void) | undefined
   const held = new Promise<void>((resolve) => {
     release = resolve
   })
@@ -91,7 +91,7 @@ test('the library shows a skeleton while it loads, and an error with a working R
   const library = page.getByRole('region', { name: 'Your library' })
   await expect(library).toHaveAttribute('aria-busy', 'true')
   await expect(library.getByText('Loading your policies…')).toBeVisible()
-  release()
+  release?.()
   const alert = library.getByRole('alert')
   await expect(alert).toContainText('Something went wrong on our side.', { timeout: 15_000 })
   fail = false

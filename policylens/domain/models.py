@@ -152,6 +152,23 @@ class PolicyView(BaseModel):
     updated_at: datetime
 
 
+class DocumentStatusView(BaseModel):
+    """One document as the library shows it (1.11): where its reading is, and why it failed."""
+
+    id: uuid.UUID
+    policy_id: uuid.UUID
+    policy_name: str
+    filename: str | None
+    status: str
+    # The plain message shown to the owner when the document failed; None otherwise.
+    error: str | None
+    # A failed document that Retry can read again (not an unsafe file, nor an upload that never finished).
+    retryable: bool
+    pages: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
 class PageKey(BaseModel):
     """Where a page of policies ends: the list is ordered by (created_at, id), newest first."""
 

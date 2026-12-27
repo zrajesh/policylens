@@ -34,3 +34,6 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
   marked needs review, none wrong). An LLM pass (ADR 0010) or more varied wordings would help.
 - Fields from the preamble (insurer, plan, period, sum insured) have no clause_id; the 1.14 card should link the section.
 - Sentence splitting after "Rs." or a clause title like "Deductible." loses the value.
+- 1.11: cap open status streams per session (each one polls the database every second for up to 5 minutes).
+- 1.11: report page progress during parsing ("Reading page 12 of 48…", UI_DESIGN.md 9).
+- Bundle: the app route is at 166.4 KB of its 170 KB budget after 1.11; split routes (lazy screens) before 1.14/1.17 add more.

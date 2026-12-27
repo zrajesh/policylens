@@ -9,6 +9,7 @@ from policylens.domain.models import (
     Acceptance,
     AnonymousSession,
     Answer,
+    DocumentStatusView,
     ExistingDocument,
     IndexTarget,
     NewQuestion,
@@ -172,6 +173,14 @@ class PolicyFieldStore(Protocol):
     async def current(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> list[SummaryField] | None:
         """The active version's fields in card order ([] before any were read); None if the policy is
         not the user's."""
+        ...
+
+
+class DocumentStatuses(Protocol):
+    """The library's view of the documents table (1.11). Scoped to `user_id`."""
+
+    async def for_user(self, user_id: uuid.UUID, *, limit: int) -> list[DocumentStatusView]:
+        """The user's `limit` newest documents, newest first by (created_at, id)."""
         ...
 
 
