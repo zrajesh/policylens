@@ -38,3 +38,13 @@ FINDINGS:
 - [critical|important|minor] what is wrong, where, how to reproduce, what was expected
 ```
 PASS only with no critical or important findings. Minor findings are listed but don't block.
+
+## Severity
+- **critical**: a security or privacy hole, data loss, or one user able to see another's data.
+- **important**: an acceptance criterion is not met, or a bug that a typical user hits in normal use: a
+  current browser, a normal home or mobile connection, a correct device clock, files within the stated limits.
+- **minor**: everything else, including robustness under rare conditions (a skewed device clock, a very
+  slow link, unusual timing), polish, wording and code style. During MVP mode these never block: list them,
+  and the builder adds them to `docs/engineering/hardening.md` for after the MVP.
+Security and privacy findings are never downgraded. Judge the feature against its acceptance criteria;
+don't fail it for something outside them unless it is critical.

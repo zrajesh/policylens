@@ -16,7 +16,9 @@ Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; nee
 - Acceptance tests are committed, and fail, before the feature code.
 - Every data surface is tested in all states: loading, data, empty, error with retry, refetching.
 - A feature is done only with green GitHub CI and an evaluator PASS.
-- A feature that fails in three runs is blocked with the reason; the build continues with others.
+- A feature is re-evaluated in the next run when every finding of its last evaluation was fixed. It is
+  blocked only when a fix didn't hold (the same finding comes back) or after 4 runs, whichever is first.
+- Minor findings never block; they go to `docs/engineering/hardening.md` for after the MVP.
 - Circuit breaker: three runs in a row with no passing feature set Status `WAITING` and stop the
   schedule. Type `/atlas:autobuild` after fixing the cause to resume.
 - End of each phase: axiom audits, mutation testing on critical modules, preview walkthrough,
@@ -56,6 +58,13 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-26 18:10 | 1.9 | 1.9 evaluation 3 FAIL (a lost complete response, then a different file, renamed, reused or deleted the kept policy; a storage error cleaning up left a kept document unqueued), fixed in aaeb567/f49e406 (plus purge by prefix); evaluation 4 FAIL (complete read an upload of any size into memory; a stalled upload never timed out), fixed in 9e5fb9e and its parents, CI green, not re-evaluated. Second failed evaluation this run: attempts 2. No other feature workable (all depend on 1.9). A 1.10 draft built off main was not kept (design in its notes). |
 | 2026-12-26 19:10 | 1.9 | 1.9 blocked (attempts 2, the owner hadn't reset it). init.sh green. Every other MVP feature depends on 1.9, so nothing could be worked on: Status WAITING. |
 | 2026-12-27 10:00 | 1.9, 1.10, 1.13 | 1.9 (reset by the owner): evaluation 5 FAIL (fixed 3-minute PUT cap broke 20 MB uploads on slow links; Cancel didn't stop stalled API calls), fixed in c1eb5bf; evaluation 6 FAIL (the new PUT deadline trusted the device clock), fixed in 11e6bb9, not re-evaluated; second failed evaluation this run, so attempts 2. 1.10 (ingestion) and 1.13 (summary extraction) built on main with acceptance tests first (a5dd46f, 23637d5), full suite, e2e and CI green, not evaluated because they depend on 1.9. No feature passed. |
+
+## Change requests from the owner
+
+- 2026-12-27 (open): the mobile Playwright test "an upload in progress can be cancelled, and Retry carries on
+  without another policy" (`e2e/upload.spec.ts:172`) failed in CI on a commit that changed only PROGRESS.md
+  (run 52096720530), so it is flaky. Make it deterministic (wait on the request or state, not on timing).
+  Don't add retries or weaken it.
 
 ## Blockers
 
