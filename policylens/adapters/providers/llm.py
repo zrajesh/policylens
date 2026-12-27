@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -152,8 +153,77 @@ def _message_content(data: Any) -> str:
     return content
 
 
+# Words that say nothing about which clause a question is about.
+_GENERIC = frozenset(
+    "a an and any are as at be by can cover coverage covered covers do does for get have how i in include "
+    "included includes insurance insurer is it me my of on or pay paid pays policy so that the there this "
+    "to under what when where which will with would you your".split()
+)
+_PASSAGE = re.compile(r'<passage n="(\d+)" section="([^"]*)" clause="([^"]*)">\n(.*?)\n</passage>', re.S)
+_VAGUE = re.compile(r"^(and|what about|how about|also)\b|\b(it|that|this|they|those|them)\b", re.I)
+
+
+def _terms(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 2 and w not in _GENERIC}
+
+
+def _sentences(text: str) -> list[str]:
+    flat = re.sub(r"\s+", " ", text).strip()
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", flat) if s.strip()]
+
+
+def _simulated_answer(user: str) -> str:
+    """A deterministic stand-in for the answer prompt (ADR 0012): the passage sharing most words with the
+    question, its best sentence quoted exactly, and a verdict from the section it is in."""
+    question = user.rsplit("Question:", 1)[-1].strip()
+    wanted = _terms(question)
+    best: tuple[int, str, str, str] | None = None
+    for number, section, _clause, text in _PASSAGE.findall(user):
+        for sentence in _sentences(text):
+            score = len(wanted & _terms(sentence)) * 10 + len(wanted & _terms(text))
+            if score >= 10 and (best is None or score > best[0]):
+                best = (score, number, section, sentence)
+    if best is None:
+        return (
+            "VERDICT: unclear\n"
+            "SUMMARY: I couldn't find anything in your policy that answers this.\n"
+            "FOLLOWUP: What does my policy cover?\n"
+            "CONFIDENCE: 0.2\n"
+        )
+    _, number, section, sentence = best
+    lowered = section.lower()
+    verdict, conditions = "not_applicable", []
+    if "exclusion" in lowered:
+        verdict = "not_covered"
+    elif "waiting" in lowered:
+        verdict, conditions = "partially_covered", [f"CONDITION: waiting_period | {sentence}"]
+    elif "coverage" in lowered or "benefit" in lowered:
+        verdict = "covered"
+        if re.findall(r"\blimit\b", sentence, re.I):
+            conditions = [f"CONDITION: sub_limit | {sentence}"]
+    lines = [
+        f"VERDICT: {verdict}",
+        f"SUMMARY: Your policy's {section} section says: {sentence}",
+        *conditions,
+        f"CITATION: {number} | {sentence}",
+        f"FOLLOWUP: Are there any waiting periods for this in my {section.lower()} section?",
+        "FOLLOWUP: What documents do I need to claim?",
+        "CONFIDENCE: 0.8",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _simulated_rewrite(user: str) -> str:
+    earlier = [line.removeprefix("Earlier:").strip() for line in user.splitlines() if line.startswith("Earlier:")]
+    last = user.rsplit("Last:", 1)[-1].strip()
+    if earlier and _VAGUE.findall(last):
+        return f"{earlier[-1].rstrip('?')}: {last}"
+    return last
+
+
 class SimulatedLLM:
-    """Deterministic: answers with the first context passage it was given, or a fixed reply."""
+    """Deterministic. The answer and rewrite prompts get replies in their own formats (see
+    _simulated_answer); any other prompt gets the first context passage, or a fixed reply."""
 
     provider = "simulator"
     request_path = True
@@ -168,6 +238,11 @@ class SimulatedLLM:
     @staticmethod
     def _reply(messages: list[ChatMessage]) -> str:
         user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
+        system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
+        if system.startswith("TASK: answer-"):
+            return _simulated_answer(user)
+        if system.startswith("TASK: rewrite-"):
+            return _simulated_rewrite(user)
         if "Context:" in user:
             block = user.split("Context:", 1)[1].split("Question:", 1)[0]
             passages = [line.removeprefix("- ").strip() for line in block.splitlines() if line.strip()]

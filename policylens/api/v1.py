@@ -5,6 +5,8 @@ Session routes sit on a router whose route class checks the session first (api/a
 receive it through the `CurrentSession` dependency.
 """
 
+import json
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated
 
@@ -19,6 +21,9 @@ from policylens.api.auth import (
     set_session_cookie,
 )
 from policylens.api.schemas import (
+    AskIn,
+    ConversationIn,
+    ConversationOut,
     DocumentListOut,
     PolicyNameIn,
     PolicyOut,
@@ -33,14 +38,31 @@ from policylens.api.schemas import (
     UploadTicketOut,
 )
 from policylens.core.logging import request_id_var
-from policylens.domain.errors import Unauthenticated
+from policylens.domain.errors import NotFound, Unauthenticated
 from policylens.domain.models import AnonymousSession, SessionSummary
+from policylens.services.answers import (
+    CONVERSATION_NOT_FOUND,
+    AnswerEvent,
+    AnswerService,
+    Done,
+    Final,
+    Status,
+    Token,
+)
 from policylens.services.policies import CURSOR_MAX, PAGE_DEFAULT, PAGE_MAX, PolicyService, parse_policy_id
 from policylens.services.query import QueryService
 from policylens.services.sessions import SessionService
 from policylens.services.statuses import RECONNECT_MS, DocumentStatusService, Snapshot
 from policylens.services.summary import SummaryService
 from policylens.services.uploads import RetryService, UploadService, parse_document_id
+
+
+def parse_conversation_id(raw: str) -> uuid.UUID:
+    """A malformed id is the same 404 as an unknown one."""
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        raise NotFound(CONVERSATION_NOT_FOUND) from None
 
 
 def _out(summary: SessionSummary) -> SessionOut:
@@ -162,6 +184,53 @@ def _add_status_routes(
         return StreamingResponse(body(), media_type="text/event-stream", headers=headers)
 
 
+def _sse(name: str, data: str) -> str:
+    return f"event: {name}\ndata: {data}\n\n"
+
+
+def _answer_frame(event: AnswerEvent) -> str:
+    if isinstance(event, Status):
+        return _sse("status", json.dumps({"stage": event.stage, "sections": list(event.sections)}))
+    if isinstance(event, Token):
+        return _sse("token", json.dumps({"text": event.text}))
+    if isinstance(event, Final):
+        message_id = str(event.message_id) if event.message_id else None
+        return _sse("answer", json.dumps({"message_id": message_id, "answer": event.answer.model_dump(mode="json")}))
+    if isinstance(event, Done):
+        message_id = str(event.message_id) if event.message_id else None
+        return _sse(
+            "done", json.dumps({"message_id": message_id, "ttft_ms": event.ttft_ms, "total_ms": event.total_ms})
+        )
+    return _sse("error", json.dumps({"code": event.code, "message": event.message}))
+
+
+def _add_answer_routes(
+    router: APIRouter,
+    answers: AnswerService,
+    current: Callable[..., Awaitable[AnonymousSession]],
+    ip: Callable[..., str | None],
+) -> None:
+    CurrentSession = Annotated[AnonymousSession, Depends(current)]
+    ClientIp = Annotated[str | None, Depends(ip)]
+
+    @router.post("/conversations", response_model=ConversationOut, status_code=201)
+    async def start_conversation(body: ConversationIn, session: CurrentSession) -> ConversationOut:
+        made = await answers.start_conversation(session, body.policy_id)
+        return ConversationOut.model_validate(made.model_dump())
+
+    # Ask (1.15): refusals (401, 404, 422, 429) come before the stream; after that, events only.
+    @router.post("/conversations/{conversation_id}/messages", response_class=StreamingResponse)
+    async def ask(conversation_id: str, body: AskIn, session: CurrentSession, client: ClientIp) -> StreamingResponse:
+        prepared = await answers.prepare(session, client, parse_conversation_id(conversation_id), body.question)
+
+        async def frames() -> AsyncIterator[str]:
+            async for event in answers.run(prepared):
+                yield _answer_frame(event)
+
+        headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        return StreamingResponse(frames(), media_type="text/event-stream", headers=headers)
+
+
 def build_router(
     health: Callable[[], Awaitable[dict[str, object]]],
     sessions: SessionService,
@@ -171,6 +240,7 @@ def build_router(
     policies: PolicyService,
     summaries: SummaryService,
     statuses: DocumentStatusService,
+    answers: AnswerService,
     trust_proxy: bool = False,
 ) -> APIRouter:
     guard = session_guard(sessions)
@@ -219,6 +289,7 @@ def build_router(
         return RunStatus(status=state.status, output=state.output)
 
     _add_status_routes(private, statuses, sessions, guard.current)
+    _add_answer_routes(private, answers, guard.current, ip)
 
     # Upload routes first: the cross-session test calls routes in order, and DELETE /policies/{id} last.
     _add_upload_routes(private, uploads, retries, guard.current, ip)

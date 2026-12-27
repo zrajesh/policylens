@@ -39,6 +39,7 @@ from policylens.domain.models import (
     RetryTicket,
     StoredFile,
     StoredQuestion,
+    StreamedAnswer,
     SummaryCitation,
     SummaryField,
 )
@@ -681,6 +682,16 @@ class SqlDocumentRepository:
             ).one_or_none()
         return OwnedDocument.model_validate(row, from_attributes=True) if row else None
 
+    async def ready_versions(self, user_id: uuid.UUID, policy_id: uuid.UUID | None) -> list[tuple[uuid.UUID, int]]:
+        """(document id, version) of the user's ready documents, in one policy or all: what answers may
+        be drawn from."""
+        query = select(Document.id, Document.version).where(Document.user_id == user_id, Document.status == "ready")
+        if policy_id is not None:
+            query = query.where(Document.policy_id == policy_id)
+        async with self._sessions() as s:
+            rows = (await s.execute(query)).all()
+        return [(row.id, row.version) for row in rows]
+
     async def index_target(self, user_id: uuid.UUID, document_id: uuid.UUID) -> IndexTarget | None:
         columns = (
             Document.user_id,
@@ -792,6 +803,30 @@ def _status_view(row: Any) -> DocumentStatusView:
     )
 
 
+async def _can_answer(
+    s: AsyncSession, user_id: uuid.UUID, conversation_id: uuid.UUID, policy_ids: list[uuid.UUID]
+) -> bool:
+    """The conversation is still the user's and every policy the answer drew from still exists. An answer
+    drawn from a policy deleted meanwhile is dropped: the share lock orders this with a delete, which
+    locks the policy for update, so whichever runs second sees the other's result."""
+    owned = await s.scalar(
+        select(Conversation.id)
+        .where(Conversation.id == conversation_id, Conversation.user_id == user_id)
+        .with_for_update()
+    )
+    if owned is None:
+        return False
+    if policy_ids:
+        live = (
+            await s.scalars(
+                select(Policy.id).where(Policy.id.in_(policy_ids), Policy.user_id == user_id).with_for_update(read=True)
+            )
+        ).all()
+        if len(set(live)) < len(set(policy_ids)):
+            return False
+    return True
+
+
 class SqlConversationRepository:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self._sessions = sessions
@@ -869,25 +904,8 @@ class SqlConversationRepository:
             "policy_ids": [str(p) for p in answer.policy_ids],
         }
         async with self._sessions.begin() as s:
-            owned = await s.scalar(
-                select(Conversation.id)
-                .where(Conversation.id == question.conversation_id, Conversation.user_id == user_id)
-                .with_for_update()
-            )
-            if owned is None:
+            if not await _can_answer(s, user_id, question.conversation_id, answer.policy_ids):
                 return None
-            # An answer drawn from a policy deleted meanwhile is dropped. The share lock orders this with
-            # a delete, which locks the policy for update: whichever runs second sees the other's result.
-            if answer.policy_ids:
-                live = (
-                    await s.scalars(
-                        select(Policy.id)
-                        .where(Policy.id.in_(answer.policy_ids), Policy.user_id == user_id)
-                        .with_for_update(read=True)
-                    )
-                ).all()
-                if len(set(live)) < len(set(answer.policy_ids)):
-                    return None
             message_id: uuid.UUID = (
                 await s.execute(
                     insert(Message)
@@ -896,6 +914,80 @@ class SqlConversationRepository:
                         role="assistant",
                         content=answer.answer,
                         answer_json=details,
+                    )
+                    .returning(Message.id)
+                )
+            ).scalar_one()
+        return message_id
+
+    async def create(self, user_id: uuid.UUID, policy_id: uuid.UUID | None) -> OwnedConversation | None:
+        """A new conversation, about one of the user's policies or all of them. None when the policy is
+        not the user's."""
+        async with self._sessions.begin() as s:
+            if policy_id is not None:
+                owned = await s.scalar(select(Policy.id).where(Policy.id == policy_id, Policy.user_id == user_id))
+                if owned is None:
+                    return None
+            row = (
+                await s.execute(
+                    insert(Conversation)
+                    .values(user_id=user_id, policy_id=policy_id)
+                    .returning(
+                        Conversation.id,
+                        Conversation.user_id,
+                        Conversation.policy_id,
+                        Conversation.title,
+                        Conversation.created_at,
+                    )
+                )
+            ).one()
+        return OwnedConversation.model_validate(row, from_attributes=True)
+
+    async def earlier_questions(
+        self, user_id: uuid.UUID, conversation_id: uuid.UUID, before: uuid.UUID, limit: int
+    ) -> list[str]:
+        """The user's questions in the conversation asked before message `before`, oldest first."""
+        mine = select(Conversation.id).where(Conversation.id == conversation_id, Conversation.user_id == user_id)
+        cutoff = select(Message.created_at).where(Message.id == before).scalar_subquery()
+        query = (
+            select(Message.content)
+            .where(
+                Message.conversation_id.in_(mine),
+                Message.role == "user",
+                Message.id != before,
+                Message.created_at <= cutoff,
+            )
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(limit)
+        )
+        async with self._sessions() as s:
+            found = list((await s.scalars(query)).all())
+        return list(reversed(found))
+
+    async def add_streamed_answer(
+        self, user_id: uuid.UUID, question: NewQuestion, answer: StreamedAnswer
+    ) -> uuid.UUID | None:
+        """Store a streamed answer (1.15) after its question; None when the conversation, or a policy it
+        drew from, is gone."""
+        details = {
+            "reply_to": str(question.message_id),
+            **answer.details,
+            "policy_ids": [str(p) for p in answer.policy_ids],
+        }
+        async with self._sessions.begin() as s:
+            if not await _can_answer(s, user_id, question.conversation_id, answer.policy_ids):
+                return None
+            message_id: uuid.UUID = (
+                await s.execute(
+                    insert(Message)
+                    .values(
+                        conversation_id=question.conversation_id,
+                        role="assistant",
+                        content=answer.summary,
+                        answer_json=details,
+                        model=answer.model,
+                        prompt_version=answer.prompt_version,
+                        latency_ms=answer.latency_ms,
                     )
                     .returning(Message.id)
                 )

@@ -130,7 +130,13 @@ class FakeStore:
         self.upserts.append((ids, vectors, payloads))
 
     async def search(
-        self, vector: list[float], top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
+        self,
+        vector: list[float],
+        top_k: int,
+        *,
+        user_id: uuid.UUID,
+        policy_id: uuid.UUID | None = None,
+        documents: list[tuple[uuid.UUID, int]] | None = None,
     ) -> list[dict[str, Any]]:
         self.searches.append((vector, top_k))
         self.filters.append((user_id, policy_id))
@@ -155,7 +161,13 @@ class OwnedMemoryStore:
             self.points[i] = (v, p)
 
     async def search(
-        self, vector: list[float], top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
+        self,
+        vector: list[float],
+        top_k: int,
+        *,
+        user_id: uuid.UUID,
+        policy_id: uuid.UUID | None = None,
+        documents: list[tuple[uuid.UUID, int]] | None = None,
     ) -> list[dict[str, Any]]:
         self.filters.append((user_id, policy_id))
 
@@ -165,7 +177,9 @@ class OwnedMemoryStore:
         mine = [
             (score(v), p)
             for v, p in self.points.values()
-            if p.get("user_id") == str(user_id) and (policy_id is None or p.get("policy_id") == str(policy_id))
+            if p.get("user_id") == str(user_id)
+            and (policy_id is None or p.get("policy_id") == str(policy_id))
+            and (documents is None or (p.get("document_id"), p.get("version")) in {(str(d), v) for d, v in documents})
         ]
         return [p for _, p in sorted(mine, key=lambda sp: -sp[0])[:top_k]]
 

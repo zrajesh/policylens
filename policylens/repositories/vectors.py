@@ -65,13 +65,33 @@ class QdrantVectorStore:
         await (await self._ready()).upsert(collection_name=self._collection, points=points)
 
     async def search(
-        self, vector: list[float], top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
+        self,
+        vector: list[float],
+        top_k: int,
+        *,
+        user_id: uuid.UUID,
+        policy_id: uuid.UUID | None = None,
+        documents: list[tuple[uuid.UUID, int]] | None = None,
     ) -> list[dict[str, Any]]:
         client = await self._ready()
+        query_filter = owner_filter(user_id, policy_id)
+        if documents is not None:
+            # Only these documents, each at its current version (1.15). An empty list finds nothing.
+            if not documents:
+                return []
+            query_filter.should = [
+                Filter(
+                    must=[
+                        FieldCondition(key="document_id", match=MatchValue(value=str(document_id))),
+                        FieldCondition(key="version", match=MatchValue(value=version)),
+                    ]
+                )
+                for document_id, version in documents
+            ]
         res = await client.query_points(
             collection_name=self._collection,
             query=vector,
-            query_filter=owner_filter(user_id, policy_id),
+            query_filter=query_filter,
             limit=top_k,
             with_payload=True,
         )

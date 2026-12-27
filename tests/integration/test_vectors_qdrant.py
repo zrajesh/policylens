@@ -72,3 +72,25 @@ async def test_an_existing_collection_gets_its_indexes_too(store: QdrantVectorSt
     await seed(store)
     again = QdrantVectorStore(QDRANT_URL, store._collection, 2)
     assert {p["text"] for p in await again.search([1.0, 0.0], 10, user_id=A)} == {"a1", "a2"}
+
+
+async def test_search_can_be_limited_to_documents_at_their_current_version(store: QdrantVectorStore) -> None:
+    """Answers (1.15) are drawn only from ready documents, each at its current version."""
+    current, old, other = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    payloads = [
+        {"user_id": str(A), "policy_id": str(PA1), "document_id": str(current), "version": 2, "text": "current"},
+        {"user_id": str(A), "policy_id": str(PA1), "document_id": str(current), "version": 1, "text": "stale"},
+        {"user_id": str(A), "policy_id": str(PA1), "document_id": str(old), "version": 1, "text": "not ready"},
+        {"user_id": str(B), "policy_id": str(PB), "document_id": str(other), "version": 2, "text": "theirs"},
+    ]
+    await store.upsert([str(uuid.uuid4()) for _ in payloads], [[1.0, 0.0]] * 4, payloads)
+    found = await store.search([1.0, 0.0], 10, user_id=A, documents=[(current, 2)])
+    assert [p["text"] for p in found] == ["current"]
+    # Another user's document id never widens the owner filter.
+    assert await store.search([1.0, 0.0], 10, user_id=A, documents=[(other, 2)]) == []
+    assert await store.search([1.0, 0.0], 10, user_id=A, documents=[]) == []
+    assert {p["text"] for p in await store.search([1.0, 0.0], 10, user_id=A, policy_id=PA1)} == {
+        "current",
+        "stale",
+        "not ready",
+    }

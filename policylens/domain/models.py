@@ -36,6 +36,19 @@ class Answer(BaseModel):
     policy_ids: list[uuid.UUID] = []
 
 
+class StreamedAnswer(BaseModel):
+    """A streamed answer (1.15) as it is stored: the summary as the message text, the whole contract and
+    its timings in `details`."""
+
+    summary: str
+    details: dict[str, object]
+    # Stored with the answer, never shown: deleting one of these policies deletes the answer too.
+    policy_ids: list[uuid.UUID]
+    model: str | None
+    prompt_version: str
+    latency_ms: int
+
+
 class RunState(BaseModel):
     status: str
     output: object = None

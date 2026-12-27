@@ -28,6 +28,7 @@ from policylens.domain.models import (
     ScanResult,
     StoredFile,
     StoredQuestion,
+    StreamedAnswer,
     SummaryField,
 )
 from policylens.domain.policy import RetryPolicy
@@ -52,10 +53,17 @@ class VectorStore(Protocol):
         ...
 
     async def search(
-        self, vector: list[float], top_k: int, *, user_id: uuid.UUID, policy_id: uuid.UUID | None = None
+        self,
+        vector: list[float],
+        top_k: int,
+        *,
+        user_id: uuid.UUID,
+        policy_id: uuid.UUID | None = None,
+        documents: list[tuple[uuid.UUID, int]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Payloads of the nearest points owned by `user_id` (and in `policy_id`, when given), best first.
-        There is deliberately no way to search without an owner."""
+        """Payloads of the nearest points owned by `user_id` (and in `policy_id`, when given; and of one
+        of `documents` at that version, when given), best first. There is deliberately no way to search
+        without an owner."""
         ...
 
     async def delete_for_user(self, user_id: uuid.UUID) -> None:
@@ -181,6 +189,38 @@ class DocumentStatuses(Protocol):
 
     async def for_user(self, user_id: uuid.UUID, *, limit: int) -> list[DocumentStatusView]:
         """The user's `limit` newest documents, newest first by (created_at, id)."""
+        ...
+
+
+class AnswerSources(Protocol):
+    """What an answer may be drawn from (1.15). Scoped to `user_id`."""
+
+    async def ready_versions(self, user_id: uuid.UUID, policy_id: uuid.UUID | None) -> list[tuple[uuid.UUID, int]]:
+        """(document id, version) of the user's ready documents, in one policy or all."""
+        ...
+
+
+class Conversations(Protocol):
+    """Conversations for streamed answers (1.15). Every method is scoped to `user_id`."""
+
+    async def get_for_user(self, user_id: uuid.UUID, resource_id: uuid.UUID) -> OwnedConversation | None: ...
+
+    async def create(self, user_id: uuid.UUID, policy_id: uuid.UUID | None) -> OwnedConversation | None:
+        """None when `policy_id` is not the user's."""
+        ...
+
+    async def add_question(self, user_id: uuid.UUID, conversation_id: uuid.UUID | None, question: str) -> NewQuestion:
+        """NotFound unless the user owns the conversation."""
+        ...
+
+    async def earlier_questions(
+        self, user_id: uuid.UUID, conversation_id: uuid.UUID, before: uuid.UUID, limit: int
+    ) -> list[str]: ...
+
+    async def add_streamed_answer(
+        self, user_id: uuid.UUID, question: NewQuestion, answer: StreamedAnswer
+    ) -> uuid.UUID | None:
+        """None when the conversation, or a policy the answer drew from, is gone."""
         ...
 
 

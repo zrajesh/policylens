@@ -33,6 +33,7 @@ from policylens.repositories.resources import (
 )
 from policylens.repositories.sessions import SqlSessionStore
 from policylens.repositories.vectors import QdrantVectorStore
+from policylens.services.answers import AnswerService
 from policylens.services.health import check_health
 from policylens.services.ingestion import Ingestor
 from policylens.services.jobs import JobRunner
@@ -112,6 +113,14 @@ def create_app(settings: Settings) -> FastAPI:
     queries = QueryService(queue, limits, conversations)
     summaries = SummaryService(SqlPolicyFields(db))
     policies = PolicyService(SqlPolicyLibrary(db), storage, vectors, settings.session_policy_limit)
+    answers = AnswerService(
+        conversations,
+        SqlDocumentRepository(db),
+        providers.embeddings,
+        vectors,
+        providers.llm,
+        limits,
+    )
     statuses = DocumentStatusService(
         SqlDocumentStatuses(db), poll_s=settings.status_poll_s, max_s=settings.status_stream_max_s
     )
@@ -146,6 +155,7 @@ def create_app(settings: Settings) -> FastAPI:
             policies,
             summaries,
             statuses,
+            answers,
             settings.trust_proxy,
         ),
         prefix="/api/v1",

@@ -151,3 +151,24 @@ class DocumentStatusOut(BaseModel):
 class DocumentListOut(BaseModel):
     # Newest first.
     items: list[DocumentStatusOut]
+
+
+class ConversationIn(BaseModel):
+    """Start a conversation about one of the session's policies, or all of them (no policy_id)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    policy_id: uuid.UUID | None = None
+
+
+class ConversationOut(BaseModel):
+    id: uuid.UUID
+    policy_id: uuid.UUID | None
+    title: str | None
+    created_at: datetime
+
+
+class AskIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: StrictStr = Field(min_length=1, max_length=2000)

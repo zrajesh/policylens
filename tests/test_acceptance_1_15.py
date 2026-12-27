@@ -137,15 +137,27 @@ def assert_cited_from(answer: dict[str, Any], stored: list[dict[str, Any]]) -> N
 
 
 async def test_an_answer_streams_token_by_token_and_reports_time_to_first_token(
-    open_site: OpenSite, policy: PolicyDocument, caplog: pytest.LogCaptureFixture
+    open_site: OpenSite, policy: PolicyDocument
 ) -> None:
     async with open_site() as site:
         visitor = site.visitor()
         await visitor.start()
         await ready_policy(visitor, policy)
         conversation_id = await conversation(visitor)
-        with caplog.at_level(logging.INFO, logger="policylens.answers"):
+        # The app replaces the root handlers when it starts, so listen on the logger itself.
+        caught: list[logging.LogRecord] = []
+
+        class Listener(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                caught.append(record)
+
+        listener = Listener()
+        logger = logging.getLogger("policylens.answers")
+        logger.addHandler(listener)
+        try:
             found = await ask(visitor, conversation_id, "Is ambulance cover included in my policy?")
+        finally:
+            logger.removeHandler(listener)
         names = [name for name, _ in found]
         assert names[0] == "status", names
         tokens = [data["text"] for name, data in found if name == "token"]
@@ -160,9 +172,9 @@ async def test_an_answer_streams_token_by_token_and_reports_time_to_first_token(
         done = found[-1][1]
         assert isinstance(done["ttft_ms"], int) and 0 <= done["ttft_ms"] <= done["total_ms"]
         assert done["message_id"]
-        logged = [r for r in caplog.records if getattr(r, "ttft_ms", None) is not None]
+        logged = [r for r in caught if getattr(r, "ttft_ms", None) is not None]
         assert logged, "time to first token is logged with the answer"
-        assert "ambulance" not in json.dumps([r.__dict__.get("msg") for r in logged]).lower(), "no question text"
+        assert "ambulance" not in json.dumps([r.__dict__ for r in logged], default=str).lower(), "no question text"
         # The answer is kept in the conversation, with its timing.
         latency = await site.scalar("select latency_ms from messages where id = :m", m=uuid.UUID(done["message_id"]))
         assert latency is not None and latency >= done["ttft_ms"]
