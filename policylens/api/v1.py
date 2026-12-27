@@ -24,7 +24,10 @@ from policylens.api.schemas import (
     AskIn,
     ConversationIn,
     ConversationOut,
+    ConversationPageOut,
+    ConversationSummaryOut,
     DocumentListOut,
+    MessagePageOut,
     PolicyNameIn,
     PolicyOut,
     PolicyPageOut,
@@ -49,6 +52,7 @@ from policylens.services.answers import (
     Status,
     Token,
 )
+from policylens.services.conversations import CONVERSATIONS_DEFAULT, MESSAGES_DEFAULT, ConversationService
 from policylens.services.policies import CURSOR_MAX, PAGE_DEFAULT, PAGE_MAX, PolicyService, parse_policy_id
 from policylens.services.query import QueryService
 from policylens.services.sessions import SessionService
@@ -207,6 +211,7 @@ def _answer_frame(event: AnswerEvent) -> str:
 def _add_answer_routes(
     router: APIRouter,
     answers: AnswerService,
+    history: ConversationService,
     current: Callable[..., Awaitable[AnonymousSession]],
     ip: Callable[..., str | None],
 ) -> None:
@@ -217,6 +222,32 @@ def _add_answer_routes(
     async def start_conversation(body: ConversationIn, session: CurrentSession) -> ConversationOut:
         made = await answers.start_conversation(session, body.policy_id)
         return ConversationOut.model_validate(made.model_dump())
+
+    @router.get("/conversations", response_model=ConversationPageOut)
+    async def list_conversations(
+        session: CurrentSession,
+        policy_id: Annotated[str | None, Query(max_length=64)] = None,
+        cursor: Annotated[str | None, Query(min_length=1, max_length=CURSOR_MAX)] = None,
+        limit: Annotated[int, Query(ge=1, le=PAGE_MAX)] = CONVERSATIONS_DEFAULT,
+    ) -> ConversationPageOut:
+        about = parse_policy_id(policy_id) if policy_id is not None else None
+        page = await history.list(session, about, cursor, limit)
+        return ConversationPageOut.model_validate(page.model_dump())
+
+    @router.get("/conversations/{conversation_id}", response_model=ConversationSummaryOut)
+    async def get_conversation(conversation_id: str, session: CurrentSession) -> ConversationSummaryOut:
+        found = await history.get(session, parse_conversation_id(conversation_id))
+        return ConversationSummaryOut.model_validate(found.model_dump())
+
+    @router.get("/conversations/{conversation_id}/messages", response_model=MessagePageOut)
+    async def conversation_history(
+        conversation_id: str,
+        session: CurrentSession,
+        cursor: Annotated[str | None, Query(min_length=1, max_length=CURSOR_MAX)] = None,
+        limit: Annotated[int, Query(ge=1, le=PAGE_MAX)] = MESSAGES_DEFAULT,
+    ) -> MessagePageOut:
+        page = await history.history(session, parse_conversation_id(conversation_id), cursor, limit)
+        return MessagePageOut.model_validate(page.model_dump())
 
     # Ask (1.15): refusals (401, 404, 422, 429) come before the stream; after that, events only.
     @router.post("/conversations/{conversation_id}/messages", response_class=StreamingResponse)
@@ -241,6 +272,7 @@ def build_router(
     summaries: SummaryService,
     statuses: DocumentStatusService,
     answers: AnswerService,
+    history: ConversationService,
     trust_proxy: bool = False,
 ) -> APIRouter:
     guard = session_guard(sessions)
@@ -289,7 +321,7 @@ def build_router(
         return RunStatus(status=state.status, output=state.output)
 
     _add_status_routes(private, statuses, sessions, guard.current)
-    _add_answer_routes(private, answers, guard.current, ip)
+    _add_answer_routes(private, answers, history, guard.current, ip)
 
     # Upload routes first: the cross-session test calls routes in order, and DELETE /policies/{id} last.
     _add_upload_routes(private, uploads, retries, guard.current, ip)

@@ -25,8 +25,10 @@ from policylens.domain.errors import (
 from policylens.domain.models import (
     Acceptance,
     Answer,
+    ConversationSummary,
     DocumentStatusView,
     ExistingDocument,
+    HistoryMessage,
     IndexTarget,
     NewQuestion,
     NewUpload,
@@ -50,6 +52,22 @@ FAILED = "failed"
 # Declared, but the file has not been checked yet (1.9): not a duplicate of anything.
 AWAITING_UPLOAD = "awaiting_upload"
 CONVERSATION_NOT_FOUND = "We couldn't find that conversation."
+# A conversation is named after its first question, cut at a word to at most this many characters.
+TITLE_MAX = 80
+# How many of a conversation's latest verdicts the list shows.
+LISTED_VERDICTS = 5
+
+
+def conversation_title(question: str) -> str:
+    text = " ".join(question.split())
+    if len(text) <= TITLE_MAX:
+        return text
+    cut = text[: TITLE_MAX - 1]
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,.;:") + "…"
+
+
 UNSAFE_NOT_RETRYABLE = "This file was flagged by our virus scan, so it can't be read again. Add a clean copy."
 UPLOAD_NOT_RETRYABLE = "This upload never finished, so there is nothing to read again. Add the file again."
 # Policy status that follows each document status.
@@ -803,6 +821,61 @@ def _status_view(row: Any) -> DocumentStatusView:
     )
 
 
+_CONVERSATION_VIEW = (
+    Conversation.id,
+    Conversation.policy_id,
+    Conversation.title,
+    Conversation.created_at,
+    Conversation.updated_at,
+)
+
+
+async def _latest_verdicts(s: AsyncSession, conversation_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
+    """The verdicts of each conversation's latest answers (1.15 answers only), oldest first."""
+    if not conversation_ids:
+        return {}
+    verdict = Message.answer_json["answer"]["verdict"].astext
+    ranked = (
+        select(
+            Message.conversation_id,
+            verdict.label("verdict"),
+            Message.created_at,
+            Message.id,
+            func.row_number()
+            .over(partition_by=Message.conversation_id, order_by=(Message.created_at.desc(), Message.id.desc()))
+            .label("rank"),
+        )
+        .where(Message.conversation_id.in_(conversation_ids), Message.role == "assistant", verdict.is_not(None))
+        .subquery()
+    )
+    rows = (
+        await s.execute(
+            select(ranked.c.conversation_id, ranked.c.verdict)
+            .where(ranked.c.rank <= LISTED_VERDICTS)
+            .order_by(ranked.c.created_at, ranked.c.id)
+        )
+    ).all()
+    found: dict[uuid.UUID, list[str]] = {}
+    for row in rows:
+        found.setdefault(row.conversation_id, []).append(row.verdict)
+    return found
+
+
+def _history(row: Any) -> HistoryMessage:
+    """A stored message as the history shows it: only the answer contract and what it replied to."""
+    details: dict[str, Any] = row.answer_json or {}
+    contract = details.get("answer")
+    reply_to = details.get("reply_to")
+    return HistoryMessage(
+        id=row.id,
+        role=row.role,
+        content=row.content,
+        answer=contract if isinstance(contract, dict) else None,
+        reply_to=uuid.UUID(reply_to) if isinstance(reply_to, str) else None,
+        created_at=row.created_at,
+    )
+
+
 async def _can_answer(
     s: AsyncSession, user_id: uuid.UUID, conversation_id: uuid.UUID, policy_ids: list[uuid.UUID]
 ) -> bool:
@@ -848,13 +921,20 @@ class SqlConversationRepository:
     async def add_question(self, user_id: uuid.UUID, conversation_id: uuid.UUID | None, question: str) -> NewQuestion:
         started = conversation_id is None
         async with self._sessions.begin() as s:
+            title = conversation_title(question)
             if conversation_id is None:
                 conversation_id = (
-                    await s.execute(insert(Conversation).values(user_id=user_id).returning(Conversation.id))
+                    await s.execute(
+                        insert(Conversation).values(user_id=user_id, title=title).returning(Conversation.id)
+                    )
                 ).scalar_one()
             else:
+                # Named after its first question; every question moves it up the recent list.
                 owned = await s.scalar(
-                    select(Conversation.id).where(Conversation.id == conversation_id, Conversation.user_id == user_id)
+                    update(Conversation)
+                    .where(Conversation.id == conversation_id, Conversation.user_id == user_id)
+                    .values(title=func.coalesce(Conversation.title, title), updated_at=func.now())
+                    .returning(Conversation.id)
                 )
                 if owned is None:
                     raise NotFound(CONVERSATION_NOT_FOUND)
@@ -977,6 +1057,9 @@ class SqlConversationRepository:
         async with self._sessions.begin() as s:
             if not await _can_answer(s, user_id, question.conversation_id, answer.policy_ids):
                 return None
+            await s.execute(
+                update(Conversation).where(Conversation.id == question.conversation_id).values(updated_at=func.now())
+            )
             message_id: uuid.UUID = (
                 await s.execute(
                     insert(Message)
@@ -993,6 +1076,57 @@ class SqlConversationRepository:
                 )
             ).scalar_one()
         return message_id
+
+    async def page(
+        self, user_id: uuid.UUID, *, policy_id: uuid.UUID | None, after: PageKey | None, size: int
+    ) -> list[ConversationSummary] | None:
+        query = select(*_CONVERSATION_VIEW).where(Conversation.user_id == user_id)
+        async with self._sessions() as s:
+            if policy_id is not None:
+                owned = await s.scalar(select(Policy.id).where(Policy.id == policy_id, Policy.user_id == user_id))
+                if owned is None:
+                    return None
+                query = query.where(Conversation.policy_id == policy_id)
+            if after is not None:
+                query = query.where(
+                    tuple_(Conversation.created_at, Conversation.id) < tuple_(after.created_at, after.id)
+                )
+            query = query.order_by(Conversation.created_at.desc(), Conversation.id.desc()).limit(size)
+            rows = (await s.execute(query)).all()
+            verdicts = await _latest_verdicts(s, [row.id for row in rows])
+        return [ConversationSummary(**row._asdict(), verdicts=verdicts.get(row.id, [])) for row in rows]
+
+    async def summary(self, user_id: uuid.UUID, conversation_id: uuid.UUID) -> ConversationSummary | None:
+        async with self._sessions() as s:
+            row = (
+                await s.execute(
+                    select(*_CONVERSATION_VIEW).where(
+                        Conversation.id == conversation_id, Conversation.user_id == user_id
+                    )
+                )
+            ).one_or_none()
+            if row is None:
+                return None
+            verdicts = await _latest_verdicts(s, [row.id])
+        return ConversationSummary(**row._asdict(), verdicts=verdicts.get(row.id, []))
+
+    async def messages(
+        self, user_id: uuid.UUID, conversation_id: uuid.UUID, *, after: PageKey | None, size: int
+    ) -> list[HistoryMessage] | None:
+        async with self._sessions() as s:
+            owned = await s.scalar(
+                select(Conversation.id).where(Conversation.id == conversation_id, Conversation.user_id == user_id)
+            )
+            if owned is None:
+                return None
+            query = select(Message.id, Message.role, Message.content, Message.answer_json, Message.created_at).where(
+                Message.conversation_id == owned
+            )
+            if after is not None:
+                query = query.where(tuple_(Message.created_at, Message.id) > tuple_(after.created_at, after.id))
+            query = query.order_by(Message.created_at, Message.id).limit(size)
+            rows = (await s.execute(query)).all()
+        return [_history(row) for row in rows]
 
     async def answer(self, user_id: uuid.UUID, message_id: uuid.UUID) -> Answer | None:
         async with self._sessions() as s:

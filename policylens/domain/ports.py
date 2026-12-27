@@ -9,8 +9,10 @@ from policylens.domain.models import (
     Acceptance,
     AnonymousSession,
     Answer,
+    ConversationSummary,
     DocumentStatusView,
     ExistingDocument,
+    HistoryMessage,
     IndexTarget,
     NewQuestion,
     OAuthIdentity,
@@ -221,6 +223,25 @@ class Conversations(Protocol):
         self, user_id: uuid.UUID, question: NewQuestion, answer: StreamedAnswer
     ) -> uuid.UUID | None:
         """None when the conversation, or a policy the answer drew from, is gone."""
+        ...
+
+
+class ConversationHistory(Protocol):
+    """Listing conversations and reading their history (1.16). Every method is scoped to `user_id`."""
+
+    async def page(
+        self, user_id: uuid.UUID, *, policy_id: uuid.UUID | None, after: PageKey | None, size: int
+    ) -> list[ConversationSummary] | None:
+        """The user's conversations, newest first; about `policy_id` only when given. None when that
+        policy is not the user's."""
+        ...
+
+    async def summary(self, user_id: uuid.UUID, conversation_id: uuid.UUID) -> ConversationSummary | None: ...
+
+    async def messages(
+        self, user_id: uuid.UUID, conversation_id: uuid.UUID, *, after: PageKey | None, size: int
+    ) -> list[HistoryMessage] | None:
+        """The conversation's messages, oldest first; None unless the user owns it."""
         ...
 
 

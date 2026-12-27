@@ -216,6 +216,40 @@ class OwnedConversation(BaseModel):
     created_at: datetime
 
 
+class ConversationSummary(BaseModel):
+    """A conversation as listed (1.16): named after its first question (null until one is asked), with
+    the verdicts of its latest answers, oldest first."""
+
+    id: uuid.UUID
+    policy_id: uuid.UUID | None
+    title: str | None
+    verdicts: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationPage(BaseModel):
+    items: list[ConversationSummary]
+    next_cursor: str | None
+
+
+class HistoryMessage(BaseModel):
+    """One message of a conversation's history. An answer carries its verified contract exactly as the
+    stream's `answer` event sent it; never the policies or passages it drew on."""
+
+    id: uuid.UUID
+    role: str
+    content: str
+    answer: dict[str, object] | None
+    reply_to: uuid.UUID | None
+    created_at: datetime
+
+
+class MessagePage(BaseModel):
+    items: list[HistoryMessage]
+    next_cursor: str | None
+
+
 class IndexTarget(BaseModel):
     """What the indexing job needs to find a document's stored file, read from its row."""
 

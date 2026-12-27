@@ -34,6 +34,7 @@ from policylens.repositories.resources import (
 from policylens.repositories.sessions import SqlSessionStore
 from policylens.repositories.vectors import QdrantVectorStore
 from policylens.services.answers import AnswerService
+from policylens.services.conversations import ConversationService
 from policylens.services.health import check_health
 from policylens.services.ingestion import Ingestor
 from policylens.services.jobs import JobRunner
@@ -121,6 +122,7 @@ def create_app(settings: Settings) -> FastAPI:
         providers.llm,
         limits,
     )
+    history = ConversationService(conversations)
     statuses = DocumentStatusService(
         SqlDocumentStatuses(db), poll_s=settings.status_poll_s, max_s=settings.status_stream_max_s
     )
@@ -156,6 +158,7 @@ def create_app(settings: Settings) -> FastAPI:
             summaries,
             statuses,
             answers,
+            history,
             settings.trust_proxy,
         ),
         prefix="/api/v1",

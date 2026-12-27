@@ -168,6 +168,40 @@ class ConversationOut(BaseModel):
     created_at: datetime
 
 
+class ConversationSummaryOut(BaseModel):
+    id: uuid.UUID
+    policy_id: uuid.UUID | None
+    # The first question, cut to 80 characters; null until a question is asked.
+    title: str | None
+    # Verdicts of the latest answers (up to five), oldest first.
+    verdicts: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationPageOut(BaseModel):
+    items: list[ConversationSummaryOut]
+    next_cursor: str | None
+
+
+class HistoryMessageOut(BaseModel):
+    id: uuid.UUID
+    # user or assistant.
+    role: str
+    # The question, or the answer's summary.
+    content: str
+    # The verified answer contract (PRD 7.3) exactly as streamed; null for a question.
+    answer: dict[str, Any] | None
+    # The question an answer replies to.
+    reply_to: uuid.UUID | None
+    created_at: datetime
+
+
+class MessagePageOut(BaseModel):
+    items: list[HistoryMessageOut]
+    next_cursor: str | None
+
+
 class AskIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

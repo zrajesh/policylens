@@ -114,7 +114,11 @@ async def test_history_reloads_with_verdicts_and_citations_intact(open_site: Ope
         await a.start()
         mine = await ready_policy(a, policy)
         chat = await conversation(a, mine["policy_id"])
-        questions = ["Is cataract surgery covered?", "What about the waiting period for it?", "Is cosmetic surgery covered?"]
+        questions = [
+            "Is cataract surgery covered?",
+            "What about the waiting period for it?",
+            "Is cosmetic surgery covered?",
+        ]
         streamed: list[tuple[str, dict[str, Any]]] = []
         for question in questions:
             found = await ask(a, chat, question)
