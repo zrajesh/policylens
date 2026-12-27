@@ -512,12 +512,12 @@
         "A question with no supporting clause is answered unclear or refused",
         "Retrieval for user B never returns user A's chunks (test)"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Evaluator PASS (evaluation 1, 2026-12-27, CI green at 29438e3): against a real server, 39 token events streamed over ~2 s with ttft_ms in done, the log and the stored message; invented, missing and misnumbered citations downgraded to unclear with quotes found in their chunks; 5/5 unsupported questions unclear; user B never saw user A's chunks, and older-version or unready documents were never retrieved; foreign ids 404, no session 401.",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Acceptance tests 090de3d (failed 8/8: no route), code 5376016, cross-session test body fix 29438e3, ADR 0012. | Evaluation 1 PASS. Minors to hardening.md (unchecked summary streams before verification, quote-only verification, 12-char quotes, unknown verdict keeps summary, whitespace question, closest clauses on off-topic answers, CITATION lines in documents for 1.19).",
       "mvp": true,
       "deferred": false
     },

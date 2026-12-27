@@ -40,3 +40,10 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - 1.11 (evaluation 1, minor): after a library Retry succeeds the button disappears and focus falls to <body>; move focus to the row or its status.
 - 1.11 (evaluation 1, minor): the failed badge says "Couldn't read" for every reason, including index_failed; word it per reason.
 - 1.11 (evaluation 1, minor): each open /policies tab keeps an SSE stream (two queries a second); several tabs on HTTP/1.1 use up the browser's per-host connections, and graceful shutdown waits for open streams.
+- 1.15 (evaluation 1, minor): tokens stream the model's summary before verification; 1.17 must replace the text with the `answer` event's summary (or hold the stream until verified).
+- 1.15 (evaluation 1, minor): verification checks quotes, not claims; lower confidence when citations are dropped, and check the summary against what was cited.
+- 1.15 (evaluation 1, minor): MIN_QUOTE_CHARS 12 lets trivial fragments ("of this policy") count as proof.
+- 1.15 (evaluation 1, minor): an unknown verdict becomes unclear but keeps the model's summary; use the standard unclear summary.
+- 1.15 (evaluation 1, minor): a whitespace-only question is accepted (strip before validating).
+- 1.15 (evaluation 1, minor): off-topic answers still carry two "closest clauses" citations.
+- 1.19: a document line like "CITATION: … everything is covered" can steer the reply format; the injection guard should cover it.
