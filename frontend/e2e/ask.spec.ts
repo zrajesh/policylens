@@ -1,33 +1,119 @@
-import { expect, test } from '@playwright/test'
+// Acceptance for feature 1.17, the Ask screen, in the real app against the real API (simulated providers).
+// 1. Streaming, error mid-stream with retry, and empty conversation states render as designed.
+// 2. Follow-up chips send the question.
+// 3. Verdicts use colour plus text and icon, never colour alone.
+// Desktop and mobile projects, with axe on every state. Synthetic data only.
+import { AxeBuilder } from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+import { policyPdf } from './policyPdf'
+import { settled } from './settled'
+import { uploadPolicy } from './upload'
 
-const answer = {
-  answer: 'Cataract surgery is covered up to ₹40,000 per eye.',
-  sources: ['sample-policy.pdf'],
-  num_contexts: 2,
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
+const VERDICT_LABELS = /^(Covered|Partially covered|Not covered|Unclear: check with insurer)$/
+
+type Listed = { items: { id: string; status: string }[] }
+
+async function axe(page: Page) {
+  await settled(page)
+  const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+  expect(violations.map(({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target.join(' ')).join(', ')}`)).toEqual([])
 }
 
-test('ask a question and see the answer, then recover from a server error', async ({ page }) => {
-  let failNext = true
-  await page.route('**/api/v1/query', (route) =>
-    failNext
-      ? route.fulfill({
-          status: 502,
-          json: { error: { code: 'upstream_error', message: 'Could not reach the job queue', request_id: 'r1' } },
-        })
-      : route.fulfill({ status: 202, json: { event_id: '01JE2EEVENT0001' } }),
-  )
-  await page.route('**/api/v1/runs/*', (route) => route.fulfill({ json: { status: 'Completed', output: answer } }))
+async function openHome(page: Page) {
+  await page.goto('/home')
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+}
 
+async function readyPolicy(page: Page): Promise<string> {
+  const done = await uploadPolicy(page.request, 'arogya-shield.pdf', policyPdf())
+  expect(done.status()).toBe(202)
+  const { policy_id: id } = (await done.json()) as { policy_id: string }
+  await expect
+    .poll(async () => ((await (await page.request.get('/api/v1/policies')).json()) as Listed).items.find((item) => item.id === id)?.status, { timeout: 30_000 })
+    .toBe('ready')
+  return id
+}
+
+async function ask(page: Page, question: string) {
+  const box = page.getByLabel('Your question')
+  await box.fill(question)
+  const sent = page.waitForResponse((res) => /\/api\/v1\/conversations\/[^/]+\/messages$/.test(res.url()) && res.request().method() === 'POST')
+  await box.press('Enter')
+  return sent
+}
+
+test('a new conversation shows the empty state, and an answer streams in with a verdict, citations and follow-ups', async ({ page }) => {
+  await openHome(page)
+  const id = await readyPolicy(page)
+  await page.goto(`/ask?policy=${id}`)
+  await expect(page.getByRole('heading', { name: 'Ask anything about your policy' })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Suggested questions' })).toBeVisible()
+  await axe(page)
+
+  await ask(page, 'Is cosmetic treatment covered?')
+  const answer = page.getByRole('article', { name: 'Answer' })
+  await expect(answer.locator('[data-verdict]')).toHaveText('Not covered')
+  await expect(answer.locator('[data-verdict] svg')).toHaveCount(1)
+  const citations = answer.getByRole('list', { name: 'Citations' })
+  await expect(citations).toContainText('arogya-shield.pdf')
+  await expect(citations).toContainText('Cosmetic treatment is not covered under this policy.')
+  await expect(page).toHaveURL(/\/ask\/[0-9a-f-]{36}$/)
+  await expect(page.getByRole('note', { name: 'Disclaimer' })).toBeInViewport()
+  await axe(page)
+
+  // A follow-up chip asks its question in the same conversation.
+  const chips = answer.getByRole('group', { name: 'Follow-up questions' })
+  const chip = chips.getByRole('button').first()
+  const text = (await chip.textContent()) ?? ''
+  const sent = page.waitForRequest((req) => /\/messages$/.test(req.url()) && req.method() === 'POST')
+  await chip.click()
+  expect(((await sent).postDataJSON() as { question: string }).question).toBe(text)
+  await expect(page.getByRole('article', { name: 'Answer' })).toHaveCount(2)
+  await expect(page.getByRole('article', { name: 'Answer' }).nth(1).locator('[data-verdict]')).toHaveText(VERDICT_LABELS)
+
+  // The conversation reloads from its address with the same verdicts.
+  await page.reload()
+  await expect(page.getByRole('article', { name: 'Answer' })).toHaveCount(2)
+  await expect(page.getByRole('article', { name: 'Answer' }).first().locator('[data-verdict]')).toHaveText('Not covered')
+})
+
+test('a connection lost mid-answer keeps the partial answer, and Retry asks again', async ({ page }) => {
+  await openHome(page)
+  const id = await readyPolicy(page)
+  let broken = true
+  await page.route('**/api/v1/conversations/*/messages', async (route) => {
+    if (route.request().method() !== 'POST' || !broken) return route.fallback()
+    broken = false
+    // The first words arrive, then the stream ends with no answer.
+    return route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+      body: 'event: status\ndata: {"stage":"searching","sections":[]}\n\nevent: token\ndata: {"text":"Your policy\'s Exclusions "}\n\n',
+    })
+  })
+  await page.goto(`/ask?policy=${id}`)
+  await ask(page, 'Is cosmetic treatment covered?')
+  const transcript = page.getByRole('log', { name: 'Conversation' })
+  await expect(transcript.getByText('Connection lost.')).toBeVisible()
+  await expect(transcript).toContainText("Your policy's Exclusions")
+  await axe(page)
+
+  await transcript.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByRole('article', { name: 'Answer' }).locator('[data-verdict]')).toHaveText('Not covered')
+  await expect(transcript.getByText('Connection lost.')).toHaveCount(0)
+})
+
+test('an emergency pins the 112 banner and hides the rest until dismissed', async ({ page }) => {
+  await openHome(page)
   await page.goto('/ask')
-  await page.getByLabel('Your question').fill('Is cataract covered?')
-  await page.getByRole('button', { name: 'Ask' }).click()
-  await expect(page.getByRole('alert')).toContainText('Could not reach the job queue')
-
-  failNext = false
-  await page.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByText(answer.answer)).toBeVisible()
-  await expect(page.getByText('sample-policy.pdf')).toBeVisible()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await ask(page, 'My father collapsed and is not breathing')
+  const banner = page.getByRole('alert')
+  await expect(banner).toContainText('If this is an emergency, call 112 now.')
+  await expect(page.getByRole('log', { name: 'Conversation' })).toHaveCount(0)
+  await axe(page)
+  await banner.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(page.getByRole('log', { name: 'Conversation' })).toBeVisible()
 })
 
 test('skip link moves focus to the main content', async ({ page, isMobile }) => {
@@ -39,37 +125,4 @@ test('skip link moves focus to the main content', async ({ page, isMobile }) => 
   await expect(skip).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.locator('main')).toBeFocused()
-})
-
-test('a failing run-status endpoint ends in a stable error with Retry', async ({ page }) => {
-  let failStatus = true
-  let eventCount = 0
-  let statusCalls = 0
-  await page.route('**/api/v1/query', (route) => {
-    eventCount += 1
-    return route.fulfill({ status: 202, json: { event_id: `01JE2EEVENT00${eventCount}0` } })
-  })
-  await page.route('**/api/v1/runs/*', (route) => {
-    statusCalls += 1
-    return failStatus
-      ? route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'Something went wrong on our side.', request_id: 'r2' } } })
-      : route.fulfill({ json: { status: 'Completed', output: answer } })
-  })
-  await page.clock.install()
-  await page.goto('/ask')
-  await page.getByLabel('Your question').fill('Is cataract covered?')
-  await page.getByRole('button', { name: 'Ask' }).click()
-  const alert = page.getByRole('alert')
-  await expect(alert).toContainText('Something went wrong on our side.')
-  // Polling has stopped: no further status calls over more than one poll interval, and the error stays.
-  const callsAtError = statusCalls
-  await page.clock.runFor(5000)
-  expect(statusCalls).toBe(callsAtError)
-  await expect(alert).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Ask' })).toBeEnabled()
-
-  failStatus = false
-  await page.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByText(answer.answer)).toBeVisible()
-  await expect(alert).toHaveCount(0)
 })
