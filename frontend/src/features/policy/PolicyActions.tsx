@@ -1,6 +1,6 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Policy } from './api'
 import DeletePolicyDialog from './DeletePolicyDialog'
 import RenamePolicyDialog from './RenamePolicyDialog'
@@ -10,11 +10,18 @@ type Open = 'rename' | 'delete' | null
 /** The policy header's overflow menu: rename and delete (replace comes with versions, after the MVP). */
 export default function PolicyActions({ policy }: { policy: Policy }) {
   const [open, setOpen] = useState<Open>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const close = () => setOpen(null)
+  // A dialog opened from the menu hands focus back to the menu button when it closes.
+  const returnFocus = (event: Event) => {
+    event.preventDefault()
+    triggerRef.current?.focus()
+  }
   return (
     <>
       <DropdownMenu.Root modal={false}>
         <DropdownMenu.Trigger
+          ref={triggerRef}
           aria-label="Policy actions"
           className="inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-text hover:bg-primary-soft"
         >
@@ -43,8 +50,8 @@ export default function PolicyActions({ policy }: { policy: Policy }) {
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
-      <RenamePolicyDialog policy={policy} open={open === 'rename'} onClose={close} />
-      <DeletePolicyDialog policy={policy} open={open === 'delete'} onClose={close} />
+      <RenamePolicyDialog policy={policy} open={open === 'rename'} onClose={close} onCloseAutoFocus={returnFocus} />
+      <DeletePolicyDialog policy={policy} open={open === 'delete'} onClose={close} onCloseAutoFocus={returnFocus} />
     </>
   )
 }

@@ -13,9 +13,9 @@ export function nameProblem(name: string): string | null {
   return null
 }
 
-type Props = { policy: Policy; open: boolean; onClose: () => void }
+type Props = { policy: Policy; open: boolean; onClose: () => void; onCloseAutoFocus?: (event: Event) => void }
 
-export default function RenamePolicyDialog({ policy, open, onClose }: Props) {
+export default function RenamePolicyDialog({ policy, open, onClose, onCloseAutoFocus }: Props) {
   const { id, name: current } = policy
   const [name, setName] = useState(current)
   const [problem, setProblem] = useState<string | null>(null)
@@ -50,6 +50,7 @@ export default function RenamePolicyDialog({ policy, open, onClose }: Props) {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-[fade-in_var(--motion-quick)_var(--ease-standard)]" />
         <Dialog.Content
+          onCloseAutoFocus={onCloseAutoFocus}
           onOpenAutoFocus={handleOpenAutoFocus}
           className="fixed top-1/2 left-1/2 z-50 w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-surface-raised p-6 shadow-elev-3 data-[state=open]:animate-[fade-in_var(--motion-quick)_var(--ease-standard)]"
         >

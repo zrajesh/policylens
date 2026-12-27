@@ -71,6 +71,34 @@ describe('the policy', () => {
   })
 })
 
+describe('header facts', () => {
+  it('marks insurer, plan and period that need review, gives each a Source, and leaves waiting end dates unstated', async () => {
+    const unsure = new Set(['insurer', 'plan_name', 'policy_period'])
+    const fields = summaryFields(TODAY).map((field) => (unsure.has(field.key) ? { ...field, needs_review: true, confidence: 0.4 } : field))
+    server.use(onePolicy(policy({ plan_name: null })), summaries(fields))
+    await renderDetail()
+    const header = await screen.findByRole('region', { name: 'Policy' })
+    await waitFor(() => expect(within(header).getAllByText('Needs review')).toHaveLength(3))
+    for (const label of ['Insurer', 'Plan name', 'Policy period']) {
+      expect(within(header).getByRole('button', { name: `Source for ${label}` })).toBeInTheDocument()
+    }
+    expect(header.querySelectorAll('.decoration-dotted')).toHaveLength(3)
+    await userEvent.click(screen.getByRole('tab', { name: 'Waiting periods' }))
+    const waiting = await screen.findByRole('tabpanel', { name: 'Waiting periods' })
+    expect(waiting).not.toHaveTextContent(/Ends on/)
+    expect(waiting).toHaveTextContent('End date unknown until the policy period is checked')
+  })
+
+  it('shows confident facts plainly, with their Source', async () => {
+    server.use(onePolicy(), summaries())
+    await renderDetail()
+    const header = await screen.findByRole('region', { name: 'Policy' })
+    await waitFor(() => expect(within(header).getByRole('button', { name: 'Source for Policy period' })).toBeInTheDocument())
+    expect(within(header).queryByText('Needs review')).not.toBeInTheDocument()
+    expect(within(header).getByRole('button', { name: 'Source for Insurer' })).toBeInTheDocument()
+  })
+})
+
 describe('the summary card', () => {
   it('shows a skeleton while it loads', async () => {
     server.use(onePolicy(), http.get('/api/v1/policies/:id/summary', async () => {
@@ -120,8 +148,12 @@ describe('the summary card', () => {
     expect(await within(await screen.findByRole('region', { name: 'Summary' })).findByText(/We're still reading this policy/)).toBeInTheDocument()
     first.unmount()
     server.use(onePolicy(policy({ status: 'failed', plan_name: null })), summaries([]))
-    await renderDetail()
+    const second = await renderDetail()
     expect(await within(await screen.findByRole('region', { name: 'Summary' })).findByText(/We couldn't read this policy/)).toBeInTheDocument()
+    second.unmount()
+    server.use(onePolicy(policy({ plan_name: null })), summaries([]))
+    await renderDetail()
+    expect(await within(await screen.findByRole('region', { name: 'Summary' })).findByText(/couldn't find its key numbers/)).toBeInTheDocument()
   })
 
   it('shows an error with a Retry that loads the summary', async () => {
@@ -190,7 +222,7 @@ describe('tabs', () => {
     server.use(onePolicy(), summaries())
     await renderDetail(`${URL}?tab=coverage`)
     const panel = await screen.findByRole('tabpanel', { name: 'Coverage' })
-    await waitFor(() => expect(panel).toHaveTextContent('Cataract: 40000'))
+    await waitFor(() => expect(panel).toHaveTextContent('Cataract: ₹40,000'))
     expect(within(panel).getByRole('group', { name: 'Room rent limit' })).toBeInTheDocument()
   })
 
@@ -272,6 +304,16 @@ describe('rename', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Rename policy' })).not.toBeInTheDocument())
     expect(patches).toBe(2)
     expect(screen.getByRole('region', { name: 'Policy' })).toHaveTextContent('Named “Family cover”')
+    // Focus goes back to the menu button.
+    expect(screen.getByRole('button', { name: 'Policy actions' })).toHaveFocus()
+  })
+
+  it('returns focus to the menu button when the dialog is cancelled', async () => {
+    server.use(onePolicy(), summaries())
+    await renderDetail()
+    const dialog = await openRename()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Policy actions' })).toHaveFocus())
   })
 })
 

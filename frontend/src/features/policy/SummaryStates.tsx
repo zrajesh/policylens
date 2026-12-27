@@ -29,6 +29,8 @@ export function SummaryEmpty({ status }: { status: PolicyStatus }) {
       </svg>
       {failed ? (
         <p>We couldn't read this policy, so it has no summary yet. The Documents tab says why and lets you try again.</p>
+      ) : status === 'ready' ? (
+        <p>We read this policy but couldn't find its key numbers. Ask a question to see what it says.</p>
       ) : (
         <p>We're still reading this policy. Its key numbers will appear here when it's ready.</p>
       )}

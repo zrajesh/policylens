@@ -52,3 +52,6 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - 1.11 (evaluation 2, minor): an empty or malformed 200 body shows "Unexpected end of JSON input"; map it to a plain message.
 - 1.11 (evaluation 2, minor): a GET /documents that never answers shows the skeleton for the full 30 s client timeout.
 - 1.11 (evaluation 2, minor): the 1 s poll misses fast stages; consider LISTEN/NOTIFY or a shorter poll while something is being read.
+- 1.14 (evaluation 1, minor): on a phone the policy tab row scrolls sideways with no hint that "Documents" is off screen; add an edge fade or wrap.
+- 1.14 (evaluation 1, minor): sub-limits lose their basis ("per eye"): the extractor keeps only name and amount.
+- 1.14 (evaluation 1, minor): destructure to the leaf in `headsUps()` (fields.ts) and `usePolicyMutations.ts` (mutation.isPending/error/reset).

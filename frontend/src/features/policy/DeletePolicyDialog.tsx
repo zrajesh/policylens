@@ -4,9 +4,9 @@ import { errorMessage } from '@/lib/api'
 import type { Policy } from './api'
 import { useDeletePolicy } from './usePolicyMutations'
 
-type Props = { policy: Policy; open: boolean; onClose: () => void }
+type Props = { policy: Policy; open: boolean; onClose: () => void; onCloseAutoFocus?: (event: Event) => void }
 
-export default function DeletePolicyDialog({ policy, open, onClose }: Props) {
+export default function DeletePolicyDialog({ policy, open, onClose, onCloseAutoFocus }: Props) {
   const { id, name } = policy
   const cancelRef = useRef<HTMLButtonElement>(null)
   const { confirm, isPending, error, reset } = useDeletePolicy(id)
@@ -21,6 +21,7 @@ export default function DeletePolicyDialog({ policy, open, onClose }: Props) {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-[fade-in_var(--motion-quick)_var(--ease-standard)]" />
         <Dialog.Content
+          onCloseAutoFocus={onCloseAutoFocus}
           role="alertdialog"
           onOpenAutoFocus={(event) => {
             // The safe choice takes focus first.

@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react'
 import { useState, type ChangeEvent } from 'react'
 import type { SummaryField } from './api'
-import { daysUntil, fieldByKey, formatDate, waitingEnds } from './fields'
+import { daysUntil, fieldByKey, formatDate, rupees, waitingEnds } from './fields'
 import SourceButton from './SourceButton'
 import TileGrid from './TileGrid'
 
@@ -25,10 +25,19 @@ export function Overview({ fields }: { fields: SummaryField[] }) {
   return <TileGrid fields={fields} keys={OVERVIEW_KEYS} />
 }
 
+// "Cataract: 40000" reads "Cataract: ₹40,000".
+function subLimit(item: string): string {
+  const match = /^(.*):\s*(\d+)$/.exec(item)
+  if (!match) return item
+  const [, name = '', amount = '0'] = match
+  return `${name}: ${rupees(Number(amount))}`
+}
+
 function ListField({ field, empty }: { field: SummaryField | null; empty: string }) {
   if (!field) return null
-  const { label, value, citation, needs_review: needsReview } = field
-  const items = Array.isArray(value) ? value : []
+  const { key, label, value, citation, needs_review: needsReview } = field
+  const raw = Array.isArray(value) ? value : []
+  const items = key === 'key_sub_limits' ? raw.map(subLimit) : raw
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-2">
@@ -62,9 +71,13 @@ export function Coverage({ fields }: { fields: SummaryField[] }) {
 
 export function WaitingPeriods({ fields, today }: { fields: SummaryField[]; today: Date }) {
   const details: Record<string, string> = {}
+  const { needs_review: periodUnsure = true } = fieldByKey(fields, 'policy_period') ?? {}
   for (const key of WAITING_KEYS) {
     const ends = waitingEnds(fields, key)
-    if (ends) details[key] = daysUntil(ends, today) < 0 ? `Ended on ${formatDate(ends)}` : `Ends on ${formatDate(ends)}`
+    if (!ends) continue
+    // A date counted from a policy period we weren't sure of would be false comfort.
+    if (periodUnsure) details[key] = 'End date unknown until the policy period is checked'
+    else details[key] = daysUntil(ends, today) < 0 ? `Ended on ${formatDate(ends)}` : `Ends on ${formatDate(ends)}`
   }
   return <TileGrid fields={fields} keys={WAITING_KEYS} details={details} />
 }
