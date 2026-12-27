@@ -89,6 +89,18 @@ async function pageLabel(page: Page): Promise<string | null> {
   return viewer(page).getByText(/^Page \d+ of \d+$/).textContent()
 }
 
+/** Whether the quote's first highlighted mark is inside the visible part of the pages. */
+async function quoteOnScreen(page: Page): Promise<boolean> {
+  return viewer(page)
+    .locator('mark[data-citation-highlight]')
+    .first()
+    .evaluate((mark) => {
+      const box = mark.closest('section')!.getBoundingClientRect()
+      const rect = mark.getBoundingClientRect()
+      return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1
+    })
+}
+
 /** The highlighted text on screen, and the page it sits on. */
 async function highlight(page: Page): Promise<{ page: number; text: string }> {
   const marks = viewer(page).locator('mark[data-citation-highlight]')
@@ -130,8 +142,13 @@ test.describe('citations open in the viewer', () => {
     // Zoom changes the page size; search finds text in the document.
     const pageBox = panel.locator(`[data-page-number="${first.page}"]`)
     const before = (await pageBox.boundingBox())?.width ?? 0
+    await scrollSettled(page)
+    await expect.poll(() => quoteOnScreen(page)).toBe(true)
     await panel.getByRole('button', { name: 'Zoom in' }).click()
     await expect.poll(async () => (await pageBox.boundingBox())?.width ?? 0).toBeGreaterThan(before)
+    // Zooming keeps the place (evaluation 2): the quote stays on screen and the label on its page.
+    await expect.poll(() => quoteOnScreen(page)).toBe(true)
+    expect(await pageLabel(page)).toBe(`Page ${first.page} of ${await panel.getByText(/^Page \d+ of \d+$/).textContent().then((t) => t?.split(' of ')[1])}`)
     await panel.getByRole('button', { name: 'Zoom out' }).click()
     await expect.poll(async () => Math.round((await pageBox.boundingBox())?.width ?? 0)).toBe(Math.round(before))
 
@@ -195,7 +212,9 @@ test.describe('citations open in the viewer', () => {
           const shown = await highlight(page).catch(() => ({ page: 0, text: '' }))
           const quote = normal(citation.quote)
           const text = normal(shown.text)
-          if (shown.page === citation.page && text.length > 0 && quote.includes(text) && text.length >= quote.length * 0.8) right += 1
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          const onScreen = shown.page > 0 && (await scrollSettled(page).then(() => quoteOnScreen(page)))
+          if (onScreen && shown.page === citation.page && text.length > 0 && quote.includes(text) && text.length >= quote.length * 0.8) right += 1
           else misses.push(`${citation.page} → ${shown.page}: ${quote.slice(0, 50)}`)
           // The toolbar names the page on screen (evaluation 1 found it one page behind).
           // oxlint-disable-next-line no-await-in-loop -- as above

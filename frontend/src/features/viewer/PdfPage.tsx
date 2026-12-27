@@ -23,7 +23,8 @@ type Props = {
   highlights: PageHighlights
   // Changes each time a citation is opened: the first highlight is reported once per change.
   citationToken: string
-  onCitationShown: (mark: HTMLElement, token: string) => void
+  // True when the viewer took it (it went to the quote); otherwise the page reports again on its next paint.
+  onCitationShown: (mark: HTMLElement, token: string) => boolean
   onSearchShown: (mark: HTMLElement) => void
 }
 
@@ -147,9 +148,8 @@ export default function PdfPage({ pdf, number, total, size, scale, near, highlig
     // be detached, with no position to scroll to.
     if (!layer || !textRef.current?.contains(layer.divs[0] ?? null)) return
     const { citation, active } = paint(layer, highlights)
-    if (citation && reported.current !== citationToken) {
+    if (citation && reported.current !== citationToken && onCitationShown(citation, citationToken)) {
       reported.current = citationToken
-      onCitationShown(citation, citationToken)
     }
     const last = reportedSearch.current
     if (active && (last?.search !== highlights.search || last.index !== highlights.activeSearch)) {

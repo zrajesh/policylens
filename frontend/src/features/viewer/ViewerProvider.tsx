@@ -121,7 +121,7 @@ function ViewerDialog({ layout, ...props }: ViewerProps & { layout: Exclude<Layo
   const drag = useRef<number | null>(null)
   const sheet = layout === 'sheet'
   const place = sheet
-    ? `inset-x-0 bottom-0 ${SHEET_HEIGHT[snap]} rounded-t-xl border-t transition-[height] duration-(--motion-standard) ease-(--ease-standard)`
+    ? `inset-x-0 bottom-0 ${SHEET_HEIGHT[snap]} rounded-t-xl border-t`
     : 'inset-y-0 right-0 w-[min(44rem,calc(100vw-4rem))] border-l'
   return (
     <Dialog.Root open onOpenChange={(next) => !next && props.onClose()}>

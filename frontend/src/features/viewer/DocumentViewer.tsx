@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ExternalLink, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { flushSync } from 'react-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { retryUnlessClientError } from '@/features/policy/api'
 import { ApiError } from '@/lib/api'
@@ -162,7 +163,8 @@ function Pages({ loaded, documentId, citations, index, onIndexChange }: PagesPro
 
   // Fit to width, then zoom.
   const [width, setWidth] = useState(0)
-  const [zoom, setZoom] = useState(2)
+  const [zoom, setZoomLevel] = useState(2)
+  // Zooming keeps the reading position: the page a third of the way down, and how far into it.
   useEffect(() => {
     const element = scroller.current
     if (!element) return undefined
@@ -172,6 +174,7 @@ function Pages({ loaded, documentId, citations, index, onIndexChange }: PagesPro
   }, [])
   const widest = Math.max(...sizes.map((size) => size.width), 1)
   const scale = (Math.max(width - PAGE_GAP * 2, 120) / widest) * (ZOOMS[zoom] ?? 1)
+
 
   // Which pages are near the visible part.
   const [near, setNear] = useState<Set<number>>(() => new Set())
@@ -198,6 +201,31 @@ function Pages({ loaded, documentId, citations, index, onIndexChange }: PagesPro
 
   // The page in view, for "Page n of N".
   const [current, setCurrent] = useState(citation?.page ?? 1)
+  const setZoom = (level: number) => {
+    const root = scroller.current
+    if (!root) {
+      setZoomLevel(level)
+      return
+    }
+    // The point to keep still: the highlighted quote when it is on screen, else a third of the way down.
+    const box = root.getBoundingClientRect()
+    const mark = root.querySelector<HTMLElement>('mark[data-citation-highlight]')
+    const rect = mark?.getBoundingClientRect()
+    const markShown = rect && rect.height > 0 && rect.top >= box.top && rect.bottom <= box.bottom
+    const offset = markShown ? rect.top - box.top : root.clientHeight / 3
+    const line = root.scrollTop + offset
+    let page = 1
+    pageRefs.current.forEach((element, number) => {
+      if (topIn(root, element) <= line) page = Math.max(page, number)
+    })
+    const before = pageRefs.current.get(page)
+    const fraction = before ? (line - topIn(root, before)) / Math.max(before.offsetHeight, 1) : 0
+    // Lay the pages out at the new size now, then scroll back to the same place in the same page.
+    flushSync(() => setZoomLevel(level))
+    const after = pageRefs.current.get(page)
+    if (after) root.scrollTo({ top: Math.max(0, topIn(root, after) + fraction * after.offsetHeight - offset) })
+    setCurrent(page)
+  }
   const frame = useRef(0)
   const updateCurrent = useCallback(() => {
     cancelAnimationFrame(frame.current)
@@ -253,42 +281,58 @@ function Pages({ loaded, documentId, citations, index, onIndexChange }: PagesPro
   // Go to the cited page, and again whenever the layout changes (the first fit to width, a zoom) until
   // its highlight is on screen: a jump made before the pages had their real size would miss the page.
   const shown = useRef('')
-  const goToPage = useCallback((page: number) => {
+
+  const scrollToPage = useCallback((page: number) => {
     userScrolling.current = false
-    setCurrent(page)
     const element = pageRefs.current.get(page)
     const root = scroller.current
     if (element && root) root.scrollTo({ top: Math.max(0, topIn(root, element) - PAGE_GAP) })
   }, [])
+  const goToPage = (page: number) => {
+    scrollToPage(page)
+    setCurrent(page)
+  }
+  // Scrolls to the start of the quote once its mark is on the cited page (a quote running on to the next
+  // page has marks there too; only its start counts). True once done for this citation.
+  const settle = useCallback((): boolean => {
+    const root = scroller.current
+    if (!root || !target || target.token !== token) return false
+    if (shown.current === token) return true
+    const mark = root.querySelector<HTMLElement>(`[data-page-number="${target.page}"] mark[data-citation-highlight]`)
+    if (!mark || mark.getBoundingClientRect().height === 0) return false
+    shown.current = token
+    scrollToElement(root, mark)
+    return true
+  }, [target, token])
+
   useEffect(() => {
-    if (!target || width === 0 || shown.current === target.token) return undefined
-    goToPage(target.page)
+    if (!target || target.token !== token || width === 0 || shown.current === target.token) return undefined
     // Without a highlight to wait for, one jump at the final size is all there is to do.
     if (target.ranges === null) {
+      scrollToPage(target.page)
       shown.current = target.token
       return undefined
     }
-    // Until the highlight is on screen, make sure the view is still at the cited page: a layout change
-    // or focus moving while the viewer opens can leave it elsewhere, and the page would never be drawn.
+    if (settle()) return undefined
+    scrollToPage(target.page)
+    // Until the highlight is on screen, keep the view at the cited page: a layout change or focus moving
+    // while the viewer opens can leave it elsewhere, and the page would never be drawn.
     const started = Date.now()
     const check = window.setInterval(() => {
       const root = scroller.current
       const element = pageRefs.current.get(target.page)
-      if (shown.current === target.token || userScrolling.current || Date.now() - started > 5000 || !root || !element) {
+      if (settle() || userScrolling.current || Date.now() - started > 5000 || !root || !element) {
         window.clearInterval(check)
         return
       }
       const wanted = Math.max(0, Math.min(topIn(root, element) - PAGE_GAP, root.scrollHeight - root.clientHeight))
-      if (Math.abs(root.scrollTop - wanted) > root.clientHeight) goToPage(target.page)
-    }, 300)
+      if (Math.abs(root.scrollTop - wanted) > root.clientHeight) scrollToPage(target.page)
+    }, 150)
     return () => window.clearInterval(check)
-  }, [target, width, goToPage])
+  }, [target, token, width, scrollToPage, settle])
 
-  const onCitationShown = useCallback((mark: HTMLElement, shownToken: string) => {
-    if (!scroller.current || shownToken !== token || !mark.isConnected || mark.getBoundingClientRect().height === 0) return
-    shown.current = shownToken
-    scrollToElement(scroller.current, mark)
-  }, [token])
+  // A page reports its highlight as soon as it is painted, so the viewer needn't wait for the next check.
+  const onCitationShown = useCallback((_mark: HTMLElement, shownToken: string): boolean => shownToken === token && settle(), [token, settle])
 
   // Search within the document.
   const [term, setTerm] = useState('')
