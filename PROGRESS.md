@@ -1,9 +1,9 @@
 # Build progress
 
-Status: WAITING
+Status: IN PROGRESS
 Lock:
 Last run: 2026-12-26T19:11Z
-No-progress runs: 2
+No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
 `DONE` (everything verified). A change to `WAITING` or `DONE` on `main` opens a notice issue.
