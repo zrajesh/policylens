@@ -79,3 +79,8 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - Not yet built from UI_DESIGN 5.7: the thumbnail rail.
 - A parsed PDF is kept in the query cache for a minute after the viewer closes and is not destroyed when dropped; call `pdf.destroy()` on cache removal.
 - "Open original" gets a fresh link and then opens a tab; a strict pop-up blocker may refuse it after the request (an error line says so). Open the tab first only once a viewer shows a PDF in it.
+- 1.18 (evaluation 1, minor): the PDF download from storage has no timeout of its own (a storage that never answers keeps the skeleton); a hung file-link request reaches the error state only after 3 × 30 s.
+- 1.18 (evaluation 1, minor): closing the mobile sheet by dragging it down doesn't return focus to the citation (Escape and Close do).
+- 1.18 (evaluation 1, minor): the docked viewer focuses a DIV named by its run-together toolbar text; give it a short name.
+- 1.18 (evaluation 1, minor): at the sheet's 50% height on a phone the fit-to-width page text is about 5 px; open the sheet zoomed to the quote, or at 95%.
+- 1.18 (evaluation 1, minor): `Pages` in DocumentViewer.tsx is about 270 lines; split the toolbar, search and scrolling into hooks and components (frontend-axiom's 80-line function limit).

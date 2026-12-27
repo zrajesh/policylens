@@ -143,7 +143,9 @@ export default function PdfPage({ pdf, number, total, size, scale, near, highlig
   }, [pdf, number, scale, near])
 
   useEffect(() => {
-    if (!layer) return
+    // A layer the page has just discarded (the zoom or the fit changed) is not painted: its marks would
+    // be detached, with no position to scroll to.
+    if (!layer || !textRef.current?.contains(layer.divs[0] ?? null)) return
     const { citation, active } = paint(layer, highlights)
     if (citation && reported.current !== citationToken) {
       reported.current = citationToken

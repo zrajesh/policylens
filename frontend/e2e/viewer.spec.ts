@@ -70,6 +70,25 @@ async function closeViewer(page: Page) {
   await expect(viewer(page)).toBeHidden()
 }
 
+/** Waits until the viewer's pages have stopped scrolling (a jump or a smooth scroll has finished). */
+async function scrollSettled(page: Page) {
+  await page.waitForFunction(() => {
+    const box = document.querySelector('section[aria-label="Document pages"]')
+    if (!box) return false
+    const w = window as unknown as { lastTop?: number; still?: number }
+    if (w.lastTop === box.scrollTop) w.still = (w.still ?? 0) + 1
+    else w.still = 0
+    w.lastTop = box.scrollTop
+    return (w.still ?? 0) >= 5
+  }, undefined, { polling: 100 })
+}
+
+/** The page the toolbar names, once scrolling has settled. */
+async function pageLabel(page: Page): Promise<string | null> {
+  await scrollSettled(page)
+  return viewer(page).getByText(/^Page \d+ of \d+$/).textContent()
+}
+
 /** The highlighted text on screen, and the page it sits on. */
 async function highlight(page: Page): Promise<{ page: number; text: string }> {
   const marks = viewer(page).locator('mark[data-citation-highlight]')
@@ -149,6 +168,7 @@ test.describe('citations open in the viewer', () => {
     let opened = 0
     let right = 0
     const misses: string[] = []
+    const labels: string[] = []
     for (const seed of [3, 11]) {
       // A session per policy: one session may ask 60 questions an hour.
       // oxlint-disable-next-line no-await-in-loop -- one policy at a time keeps the run predictable
@@ -177,6 +197,13 @@ test.describe('citations open in the viewer', () => {
           const text = normal(shown.text)
           if (shown.page === citation.page && text.length > 0 && quote.includes(text) && text.length >= quote.length * 0.8) right += 1
           else misses.push(`${citation.page} → ${shown.page}: ${quote.slice(0, 50)}`)
+          // The toolbar names the page on screen (evaluation 1 found it one page behind).
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          const label = await expect
+            .poll(() => pageLabel(page), { timeout: 10_000 })
+            .toMatch(new RegExp(`^Page ${citation.page} of `))
+            .then(() => null, () => `${citation.page}: wrong label`)
+          if (label) labels.push(label)
           // oxlint-disable-next-line no-await-in-loop -- as above
           await closeViewer(page)
         }
@@ -187,6 +214,7 @@ test.describe('citations open in the viewer', () => {
     }
     expect(opened).toBeGreaterThanOrEqual(40)
     expect(right / opened, misses.join('\n')).toBeGreaterThanOrEqual(0.95)
+    expect(labels).toEqual([])
   })
 })
 
@@ -316,4 +344,42 @@ test('on a phone the viewer is a bottom sheet that opens at half height and expa
   await sheet.getByRole('button', { name: 'Shrink document' }).click()
   await expect.poll(async () => Math.round(((await sheet.boundingBox())?.height ?? 0) / height * 100)).toBe(50)
   await axe(page)
+})
+
+test('the first citation opened right after the conversation loads lands on its page, every time', async ({ page }, info) => {
+  // Evaluation 1: a jump made before the pages had their real size left the viewer on page 1, unhighlighted.
+  test.setTimeout(180_000)
+  test.skip(info.project.name === 'mobile', 'desktop; the race does not depend on the layout')
+  // A slower device, like the mid-range phone the budgets are set for.
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+  await startSession(page)
+  const { policyId } = await readyPolicy(page.request, 11)
+  const { id, citations } = await askAll(page.request, policyId, ['Is maternity covered?', 'Is dental care covered?', 'How do I make a cashless claim?', 'Is renewal covered?'])
+  expect(citations.length).toBeGreaterThanOrEqual(4)
+  for (const [index, citation] of [...citations.entries(), ...citations.entries(), ...citations.entries()]) {
+    // oxlint-disable-next-line no-await-in-loop -- a fresh load before each open
+    await page.goto(`/ask/${id}`)
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    await page.getByRole('button', { name: /^Open citation/ }).nth(index).click()
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    const shown = await highlight(page)
+    expect(shown.page).toBe(citation.page)
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    await expect.poll(() => pageLabel(page), { timeout: 15_000 }).toMatch(new RegExp(`^Page ${citation.page} of \\d+$`))
+  }
+})
+
+test("if the viewer's code can't be fetched, the viewer says so and the app stays usable", async ({ page }) => {
+  await startSession(page)
+  const { policyId } = await readyPolicy(page.request, 3)
+  const { id } = await askAll(page.request, policyId, ['Is maternity covered?'])
+  await page.route(/\/assets\/DocumentViewer[^/]*\.js$/, (route) => route.fulfill({ status: 404, body: 'gone' }))
+  await page.goto(`/ask/${id}`)
+  await page.getByRole('button', { name: /^Open citation/ }).first().click()
+  await expect(viewer(page).getByRole('alert')).toContainText("couldn't load the document viewer")
+  await expect(viewer(page).getByRole('button', { name: 'Retry' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByLabel('Your question')).toBeVisible()
 })

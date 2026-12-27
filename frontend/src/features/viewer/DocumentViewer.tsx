@@ -46,6 +46,11 @@ function useDocument(documentId: string) {
   })
 }
 
+/** Where `element` starts inside the scrolling `container`, whatever sits above the container. */
+function topIn(container: HTMLElement, element: HTMLElement): number {
+  return element.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
+}
+
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** Scrolls `container` so `target` sits a third of the way down, smoothly unless motion is reduced. */
@@ -194,19 +199,38 @@ function Pages({ loaded, documentId, citations, index, onIndexChange }: PagesPro
   // The page in view, for "Page n of N".
   const [current, setCurrent] = useState(citation?.page ?? 1)
   const frame = useRef(0)
-  const onScroll = () => {
+  const updateCurrent = useCallback(() => {
     cancelAnimationFrame(frame.current)
     frame.current = requestAnimationFrame(() => {
       const root = scroller.current
       if (!root) return
-      const line = root.scrollTop + root.clientHeight / 3
+      // The page a third of the way down; at the end of the document, where the last page can't scroll
+      // up that far, two thirds of the way down.
+      const atEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - 2
+      const line = root.scrollTop + (root.clientHeight * (atEnd ? 2 : 1)) / 3
       let seen = 1
       pageRefs.current.forEach((element, number) => {
-        if (element.offsetTop <= line) seen = Math.max(seen, number)
+        if (topIn(root, element) <= line) seen = Math.max(seen, number)
       })
       setCurrent(seen)
     })
+  }, [])
+  // After a jump (to a citation or a search match) the label names that page; it follows the scroll
+  // position again once the person scrolls themselves.
+  const userScrolling = useRef(false)
+  const onScroll = () => {
+    if (userScrolling.current) updateCurrent()
   }
+  useEffect(() => {
+    const root = scroller.current
+    if (!root) return undefined
+    const mine = () => {
+      userScrolling.current = true
+    }
+    const kinds = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const
+    kinds.forEach((kind) => root.addEventListener(kind, mine, { passive: true }))
+    return () => kinds.forEach((kind) => root.removeEventListener(kind, mine))
+  }, [])
 
   // The cited quote: find it, go to its page, and highlight it there.
   const [target, setTarget] = useState<Target | null>(null)
@@ -217,19 +241,53 @@ function Pages({ loaded, documentId, citations, index, onIndexChange }: PagesPro
     let live = true
     void locate(texts, total, citedPage, quote).then(({ page, ranges }) => {
       if (!live) return
+      userScrolling.current = false
       setTarget({ token, page, ranges })
       setCurrent(page)
-      const element = pageRefs.current.get(page)
-      const root = scroller.current
-      if (element && root) root.scrollTo({ top: Math.max(0, element.offsetTop - PAGE_GAP) })
     })
     return () => {
       live = false
     }
   }, [citedPage, quote, texts, total, token])
 
+  // Go to the cited page, and again whenever the layout changes (the first fit to width, a zoom) until
+  // its highlight is on screen: a jump made before the pages had their real size would miss the page.
+  const shown = useRef('')
+  const goToPage = useCallback((page: number) => {
+    userScrolling.current = false
+    setCurrent(page)
+    const element = pageRefs.current.get(page)
+    const root = scroller.current
+    if (element && root) root.scrollTo({ top: Math.max(0, topIn(root, element) - PAGE_GAP) })
+  }, [])
+  useEffect(() => {
+    if (!target || width === 0 || shown.current === target.token) return undefined
+    goToPage(target.page)
+    // Without a highlight to wait for, one jump at the final size is all there is to do.
+    if (target.ranges === null) {
+      shown.current = target.token
+      return undefined
+    }
+    // Until the highlight is on screen, make sure the view is still at the cited page: a layout change
+    // or focus moving while the viewer opens can leave it elsewhere, and the page would never be drawn.
+    const started = Date.now()
+    const check = window.setInterval(() => {
+      const root = scroller.current
+      const element = pageRefs.current.get(target.page)
+      if (shown.current === target.token || userScrolling.current || Date.now() - started > 5000 || !root || !element) {
+        window.clearInterval(check)
+        return
+      }
+      const wanted = Math.max(0, Math.min(topIn(root, element) - PAGE_GAP, root.scrollHeight - root.clientHeight))
+      if (Math.abs(root.scrollTop - wanted) > root.clientHeight) goToPage(target.page)
+    }, 300)
+    return () => window.clearInterval(check)
+  }, [target, width, goToPage])
+
   const onCitationShown = useCallback((mark: HTMLElement, shownToken: string) => {
-    if (scroller.current && shownToken === token) scrollToElement(scroller.current, mark)
+    if (!scroller.current || shownToken !== token || !mark.isConnected || mark.getBoundingClientRect().height === 0) return
+    shown.current = shownToken
+    scrollToElement(scroller.current, mark)
   }, [token])
 
   // Search within the document.
@@ -247,16 +305,14 @@ function Pages({ loaded, documentId, citations, index, onIndexChange }: PagesPro
     setMatches(term.trim() ? found : null)
     setActiveMatch(0)
     const first = found[0]?.[0]
-    const element = first ? pageRefs.current.get(first.page) : undefined
-    if (element && scroller.current) scroller.current.scrollTo({ top: element.offsetTop - PAGE_GAP })
+    if (first) goToPage(first.page)
   }
   const stepMatch = (by: number) => {
     if (!matches || matches.length === 0) return
     const next = (activeMatch + by + matches.length) % matches.length
     setActiveMatch(next)
     const page = matches[next]?.[0]?.page
-    const element = page ? pageRefs.current.get(page) : undefined
-    if (element && scroller.current) scroller.current.scrollTo({ top: element.offsetTop - PAGE_GAP })
+    if (page) goToPage(page)
   }
   const onSearchShown = useCallback((mark: HTMLElement) => {
     if (scroller.current) scrollToElement(scroller.current, mark)
@@ -378,7 +434,7 @@ function Pages({ loaded, documentId, citations, index, onIndexChange }: PagesPro
         // Focusable, so the pages scroll with the keyboard too (axe: scrollable-region-focusable).
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrolling region needs keyboard access
         tabIndex={0}
-        className="viewer-scroll min-h-0 flex-1 overflow-auto bg-bg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+        className="viewer-scroll min-h-0 flex-1 overflow-auto bg-bg [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
         style={{ padding: PAGE_GAP }}
       >
         <div className="flex w-max min-w-full flex-col items-center" style={{ gap: PAGE_GAP }}>

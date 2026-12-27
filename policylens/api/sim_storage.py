@@ -12,7 +12,7 @@ from policylens.core.errors import envelope
 from policylens.domain.errors import InvalidInput, NotFound
 
 PREFIX = "/_sim/storage"
-_DENIED = "This upload link is not valid. Ask for a new one."
+_DENIED = "This storage link is not valid. Ask for a new one."
 
 
 def object_cap(max_upload_bytes: int) -> int:

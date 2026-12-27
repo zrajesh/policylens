@@ -587,7 +587,7 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Evaluation 1 FAIL (2026-12-27, at 5224108): criteria met as measured (97.8% of 459 opens on the evaluator's own 3-layout set; viewer chunk lazy, 133.9 KB gzip; another session's link 404), but two important bugs: 'Page n of N' named the page before the one shown after 26% of opens (offsetTop measured from the dialog, not the scroller), and a race left the first citation opened on page 1 without a highlight 5-11% of the time. Fixed: page positions measured inside the scroller, the label set by jumps and followed by scrolling only once the person scrolls, the scrollbar gutter reserved, a highlight painted into a just-discarded text layer (detached, so the viewer scrolled to the top and counted it shown) is no longer painted or reported, and the jump re-checks itself until the highlight is on screen. Also fixed: the lazy viewer chunk failing to load now shows an error with Retry inside the viewer, not the router's error page; the storage simulator says 'storage link'. Regression e2e tests added (label on every open of the synthetic set; first open after a fresh load under 4x CPU throttling; chunk failure). Minors in docs/engineering/hardening.md. Re-evaluate.",
       "mvp": true,
       "deferred": false
     },

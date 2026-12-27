@@ -1,12 +1,36 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useRouterState } from '@tanstack/react-router'
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import useMediaQuery from '@/features/shell/useMediaQuery'
 import type { ViewerCitation } from './api'
 import ViewerSkeleton from './ViewerSkeleton'
 
 // The viewer and pdf.js are their own chunk, fetched the first time a citation is opened (1.18).
 const DocumentViewer = lazy(() => import('./DocumentViewer'))
+
+/** If the viewer's code can't be fetched (offline, or a new deploy), say so in the viewer, with Retry. */
+// lazy() remembers a failed import, so Retry loads the app again (which also picks up a new deploy).
+class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+        <p role="alert" className="max-w-sm text-body">
+          We couldn't load the document viewer. Check your connection and try again.
+        </p>
+        <button type="button" onClick={() => window.location.reload()} className="min-h-11 rounded-md bg-primary px-4 font-medium text-on-primary">
+          Retry
+        </button>
+      </div>
+    )
+  }
+}
 
 export type ViewerRequest = { citations: ViewerCitation[]; index: number }
 type Layout = 'docked' | 'slide-over' | 'sheet'
@@ -82,9 +106,11 @@ type ViewerProps = { request: ViewerRequest; onIndexChange: (index: number) => v
 
 function Viewer({ request, onIndexChange, onClose, layout }: ViewerProps & { layout: Layout }) {
   return (
-    <Suspense fallback={<ViewerSkeleton />}>
-      <DocumentViewer request={request} onIndexChange={onIndexChange} onClose={onClose} layout={layout} />
-    </Suspense>
+    <ChunkBoundary>
+      <Suspense fallback={<ViewerSkeleton />}>
+        <DocumentViewer request={request} onIndexChange={onIndexChange} onClose={onClose} layout={layout} />
+      </Suspense>
+    </ChunkBoundary>
   )
 }
 
