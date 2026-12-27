@@ -1,9 +1,9 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-27T10:00Z
-Last run: 2026-12-26T19:11Z
-No-progress runs: 0
+Lock:
+Last run: 2026-12-27T10:41Z
+No-progress runs: 1
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
 `DONE` (everything verified). A change to `WAITING` or `DONE` on `main` opens a notice issue.
@@ -37,7 +37,7 @@ Details and acceptance criteria are in `features.json`.
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | done for the MVP (0.1 to 0.6 pass) |
-| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0 and 1.8 pass; 1.9 attempts 2, fixed but not re-evaluated) |
+| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0 and 1.8 pass; 1.9 attempts 2, fixed but not re-evaluated; 1.10 and 1.13 built, waiting on 1.9) |
 | 2 | Quality: hybrid + rerank, exclusion-aware retrieval, semantic cache, tracing and redaction, feedback | not started |
 | 3 | Claims: claim readiness, bill check, compare, Hindi, ops console | not started |
 | 4 | Launch readiness: notifications, security hardening, load tests, deployment configuration, final verification | not started |
@@ -55,6 +55,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-26 16:10 | 1.8, 1.9 | 1.8 PASS (evaluator, evaluation 3, at cfb60f6); its minor cap-message finding fixed in 1f73185. 1.9 built (acceptance tests 1713d57, migration 0005, direct upload with signed PUT links, storage simulator at /_sim/storage, ADR 0008; the API no longer accepts file bytes). Evaluation 1 FAIL (checked file could be overwritten through the still-valid link; failed uploads held slots), fixed; evaluation 2 FAIL (lost complete response deleted a kept policy; one unreadable extra document lifted the cap; lost creates held slots), fixed in d7a5fcf/20ef63f, CI green; attempts 1, re-evaluate next. |
 | 2026-12-26 18:10 | 1.9 | 1.9 evaluation 3 FAIL (a lost complete response, then a different file, renamed, reused or deleted the kept policy; a storage error cleaning up left a kept document unqueued), fixed in aaeb567/f49e406 (plus purge by prefix); evaluation 4 FAIL (complete read an upload of any size into memory; a stalled upload never timed out), fixed in 9e5fb9e and its parents, CI green, not re-evaluated. Second failed evaluation this run: attempts 2. No other feature workable (all depend on 1.9). A 1.10 draft built off main was not kept (design in its notes). |
 | 2026-12-26 19:10 | 1.9 | 1.9 blocked (attempts 2, the owner hadn't reset it). init.sh green. Every other MVP feature depends on 1.9, so nothing could be worked on: Status WAITING. |
+| 2026-12-27 10:00 | 1.9, 1.10, 1.13 | 1.9 (reset by the owner): evaluation 5 FAIL (fixed 3-minute PUT cap broke 20 MB uploads on slow links; Cancel didn't stop stalled API calls), fixed in c1eb5bf; evaluation 6 FAIL (the new PUT deadline trusted the device clock), fixed in 11e6bb9, not re-evaluated; second failed evaluation this run, so attempts 2. 1.10 (ingestion) and 1.13 (summary extraction) built on main with acceptance tests first (a5dd46f, 23637d5), full suite, e2e and CI green, not evaluated because they depend on 1.9. No feature passed. |
 
 ## Blockers
 
@@ -67,3 +68,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 - 2026-12-26 19:10Z: 1.9 is now `blocked` and Status is WAITING, because every remaining MVP feature (1.10 to M.1) depends on it.
   Owner: in features.json set 1.9 `attempts` to 1 and `blocked` to false, set Status back to `IN PROGRESS`, then resume the
   schedule. The next run will re-evaluate 1.9, whose findings are all fixed at 9e5fb9e.
+- 2026-12-27: 1.9 failed both evaluations this run (attempts 2). Its last finding (PUT deadline depending on the device
+  clock) is fixed at 11e6bb9 but not re-evaluated. The next run will mark 1.9 blocked and, since every other MVP feature
+  depends on it, set Status WAITING. 1.10 and 1.13 are already built on main and wait only on 1.9. Owner: to continue, set
+  1.9 `attempts` to 1 (and `blocked` false) in features.json before the next run.

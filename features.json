@@ -398,7 +398,7 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "Not started on main (1.9 not passing). A draft built and tested off main on 2026-12-26 (all 8 acceptance tests and the full suite green) was not kept; its design, to rebuild quickly: services/structure.py (pure: headings Definitions/Coverage/Exclusions/Waiting Periods/Claims Procedure/Schedule, clauses like 4.2, 300-800 token chunks never across a section, tables whole plus text rows, context line 'From the X section of <file>, clause N', glossary from Definitions with terms per chunk); services/ingestion.py Ingestor(scanner, parser, bulk embeddings, store): statuses scanning/parsing/indexing, delete the document's chunks then upsert with ids uuid5(document, position), payload user_id/policy_id/document_id/version/section/clause_id/clause_ids/page_start/page_end/pages/chunk_hash/context/terms/text; failures UNSAFE (not retryable), PARSE_FAILED/UNREADABLE/INDEX_FAILED (retryable); POST /documents/{id}/retry (202, event_id null when not failed, 409 not_retryable, cap re-checked); Inngest rate limit keyed on event.data.ingest_key (document id from complete, fresh key per retry) and concurrency 1 per document; RagService loses its chunker; adapters/documents.py removed.",
+      "notes": "Built on main ahead of 1.9 passing (2026-12-27): acceptance tests a5dd46f (failed at that commit, 7 of 8), code 9f94741, ADR 0009, migration 0006 (documents.error_reason). Scan, parse, section/clause structure, 300-800 token chunks never across a section, tables whole, context line and glossary terms per chunk, ids uuid5(document, position), delete-then-upsert, failures with reasons (unsafe not retryable), POST /documents/{id}/retry, Inngest concurrency 1 per document, rate limit on ingest_key, 15-minute timeout with on_failure. Full suite and e2e green; not evaluated, since it depends on 1.9.",
       "mvp": true,
       "deferred": false
     },
@@ -468,7 +468,7 @@
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "",
+      "notes": "Built on main ahead of 1.9 and 1.10 passing (2026-12-27): acceptance tests 23637d5 (failed at that commit: no summary module), code 5010d16, ADR 0010, migration 0007 (policy_fields.section, quote). Rule-based extraction of the 14 F3 fields during ingestion, each with document, page, section, clause and quote; confidence 0.9/0.6/0.5 with threshold 0.75; GET /policies/{id}/summary (owner only). 100% on the 40-policy synthetic evaluation set. Not evaluated, since it depends on 1.10.",
       "mvp": true,
       "deferred": false
     },
