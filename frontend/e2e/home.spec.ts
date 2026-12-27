@@ -105,8 +105,9 @@ test('the Ask bar sends the question to Ask', async ({ page }) => {
   const bar = page.getByRole('search', { name: 'Ask about your policy' })
   await bar.getByRole('textbox', { name: 'Your question' }).fill('Is cataract surgery covered?')
   await bar.getByRole('button', { name: 'Ask' }).click()
-  await expect(page).toHaveURL(/\/ask\?/)
-  await expect(page.getByLabel('Your question')).toHaveValue('Is cataract surgery covered?')
+  // Ask asks it straight away (1.17).
+  await expect(page).toHaveURL(/\/ask/)
+  await expect(page.getByRole('log', { name: 'Conversation' })).toContainText('Is cataract surgery covered?')
 })
 
 for (const scheme of ['light', 'dark'] as const) {

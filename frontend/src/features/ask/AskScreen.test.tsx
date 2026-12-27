@@ -172,7 +172,7 @@ describe('a new conversation', () => {
     await renderAsk('/ask')
     const user = userEvent.setup()
     const suggestions = await screen.findByRole('group', { name: 'Suggested questions' })
-    const [first] = within(suggestions).getAllByRole('button')
+    const first = within(suggestions).getAllByRole('button').at(0) as HTMLElement
     await user.click(first)
     await waitFor(() => expect(asked).toEqual([first.textContent]))
   })
@@ -367,7 +367,7 @@ describe('verdicts', () => {
     const answers = await screen.findAllByRole('article', { name: 'Answer' })
     expect(answers).toHaveLength(4)
     verdicts.forEach(([verdict, label], index) => {
-      const badge = within(answers[index]).getByText(label).closest('[data-verdict]')
+      const badge = within(answers[index] as HTMLElement).getByText(label).closest('[data-verdict]')
       expect(badge).toHaveAttribute('data-verdict', verdict)
       expect(badge?.querySelector('svg')).not.toBeNull()
     })

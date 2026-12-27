@@ -10,7 +10,7 @@ const ROUTES: ReadonlyArray<readonly [path: string, heading: string]> = [
   // The policy detail screen (1.14) for an id that isn't a policy of this session.
   ['/policies/sample-policy', "We couldn't find this policy"],
   ['/ask', 'Ask about your policy'],
-  ['/ask/sample-conversation', 'Conversation'],
+  ['/ask/sample-conversation', 'Ask about your policy'],
   ['/tools/claim', 'Claim readiness check'],
   ['/tools/bill', 'Bill check'],
   ['/tools/compare', 'Compare policies'],
@@ -235,7 +235,7 @@ test.describe('layout at each breakpoint (section 4.1)', () => {
   test('lg: the document viewer is not docked beside the conversation', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/ask/sample-conversation')
-    await expect(mainHeading(page)).toHaveText('Conversation')
+    await expect(mainHeading(page)).toHaveText('Ask about your policy')
     await expect(page.getByRole('complementary', { name: 'Document viewer' })).toBeHidden()
   })
 

@@ -147,7 +147,7 @@ const appRoutes = [
   createRoute({
     getParentRoute: () => appLayout,
     path: '/ask/$conversationId',
-    component: () => <Page title="Conversation" description="Your questions and answers about this policy." />,
+    component: lazyRouteComponent(() => import('@/features/ask/AskScreen')),
   }),
   createRoute({
     getParentRoute: () => appLayout,

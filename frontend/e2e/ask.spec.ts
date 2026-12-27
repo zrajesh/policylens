@@ -57,7 +57,8 @@ test('a new conversation shows the empty state, and an answer streams in with a 
   await expect(answer.locator('[data-verdict] svg')).toHaveCount(1)
   const citations = answer.getByRole('list', { name: 'Citations' })
   await expect(citations).toContainText('arogya-shield.pdf')
-  await expect(citations).toContainText('Cosmetic treatment is not covered under this policy.')
+  await expect(citations).toContainText('Cosmetic treatment')
+  await expect(citations).toContainText('Exclusions')
   await expect(page).toHaveURL(/\/ask\/[0-9a-f-]{36}$/)
   await expect(page.getByRole('note', { name: 'Disclaimer' })).toBeInViewport()
   await axe(page)
@@ -66,7 +67,7 @@ test('a new conversation shows the empty state, and an answer streams in with a 
   const chips = answer.getByRole('group', { name: 'Follow-up questions' })
   const chip = chips.getByRole('button').first()
   const text = (await chip.textContent()) ?? ''
-  const sent = page.waitForRequest((req) => /\/messages$/.test(req.url()) && req.method() === 'POST')
+  const sent = page.waitForRequest((req) => req.url().endsWith('/messages') && req.method() === 'POST')
   await chip.click()
   expect(((await sent).postDataJSON() as { question: string }).question).toBe(text)
   await expect(page.getByRole('article', { name: 'Answer' })).toHaveCount(2)
