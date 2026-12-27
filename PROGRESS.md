@@ -1,8 +1,8 @@
 # Build progress
 
-Status: IN PROGRESS
-Lock: 2026-12-27T20:12Z
-Last run: 2026-12-27T14:20Z
+Status: WAITING
+Lock:
+Last run: 2026-12-27T20:45Z
 No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
@@ -39,7 +39,7 @@ Details and acceptance criteria are in `features.json`.
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | done for the MVP (0.1 to 0.6 pass) |
-| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0, 1.8, 1.9, 1.10, 1.11, 1.13, 1.14, 1.15 and 1.16 pass; 1.19 failed evaluation 1; next 1.17) |
+| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0, 1.8 to 1.11 and 1.13 to 1.18 pass; 1.19 waits on the owner's decision; then M.1) |
 | 2 | Quality: hybrid + rerank, exclusion-aware retrieval, semantic cache, tracing and redaction, feedback | not started |
 | 3 | Claims: claim readiness, bill check, compare, Hindi, ops console | not started |
 | 4 | Launch readiness: notifications, security hardening, load tests, deployment configuration, final verification | not started |
@@ -62,6 +62,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-27 12:10 | 1.11, 1.15 | init.sh green. 1.11 (processing status: GET /documents, SSE /documents/events, live library on /policies, ADR 0011): acceptance tests 92c13ee, code 2da44ec; evaluation 1 FAIL (the upload panel's Retry re-uploaded a failed file as a new policy), fixed in f230328; evaluation 2 PASS. 1.15 (streamed cited answers: POST /conversations, POST /conversations/{id}/messages over SSE, verified citations, owner and version filtered retrieval, ADR 0012): acceptance tests 090de3d, code 5376016; CI red once (the cross-session test sent an extra field, 422), fixed in 29438e3; evaluation 1 PASS. Minors to hardening.md. App route bundle at 166.4 of 170 KB. |
 
 | 2026-12-27 13:10 | 1.14, 1.16, 1.19 | init.sh green. 1.14 (Home and policy detail, ADR 0013; lazy routes, app route 162.1 KB): acceptance tests 7169695, code ba86eb6; evaluation 1 FAIL (header insurer/plan/period not marked needs review, no Source; waiting dates from an unsure period), fixed in 8d057e1; evaluation 2 PASS. 1.16 (conversations list and history API, ADR 0014): tests 51df310, code 61d8dae; evaluation 1 PASS. 1.19 (safety guardrails, ADR 0015): tests 04aeac1, code 9f756dd, CI green; evaluation 1 FAIL: rule-based guards overfit the builder's set (emergency recall 35% on a fresh set, self-harm intent missed, advice and reworded injections leak, insurance questions redirected); findings in features.json notes, not re-evaluated. CI was red once on 8d057e1 (1.19 acceptance tests pushed ahead of their code). Minors to hardening.md. |
+| 2026-12-27 20:12 | 1.18 | init.sh green. The 17:11Z run built 1.18 (tests 7ace34c, code 5224108, evaluation-1 fixes 02a586c, CI green) but left no log line and a stale lock. 1.18 evaluation 2 PASS at 02a586c (648/648 citation opens right). Minors to hardening.md. Only 1.19 (owner decision) and M.1 (needs 1.19) remain: Status WAITING. |
 
 ## Change requests from the owner
 
@@ -72,6 +73,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Blockers
 
+- 2026-12-27 20:45Z: **Status WAITING.** Every MVP feature but 1.19 and M.1 passes; 1.19 needs the owner's choice below, and M.1 depends on it. Owner: pick option (a), (b) or (c) for 1.19 (add it under Change requests), set Status back to `IN PROGRESS`, and resume the schedule.
 - 2026-12-27 14:10Z: **1.19 (safety guardrails) needs an owner decision.** The rule-based guards were rewritten to generalise
   and now pass three independently written held-out sets, but on a fourth set never used for tuning, emergency recall is 72%
   (self-harm 55%), against the 98% criterion. Hand-written rules don't generalise to unseen phrasing, especially indirect
