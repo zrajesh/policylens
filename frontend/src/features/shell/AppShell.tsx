@@ -1,6 +1,7 @@
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useCallback, useState } from 'react'
 import AnswerAnnouncer from '@/features/ask/announcer'
+import ViewerProvider from '@/features/viewer/ViewerProvider'
 import CommandPalette from './CommandPalette'
 import DocumentViewerPanel from './DocumentViewerPanel'
 import Sidebar from './Sidebar'
@@ -28,6 +29,7 @@ export default function AppShell() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
 
   return (
+    <ViewerProvider>
     <div className="flex min-h-dvh">
       <Sidebar expanded={expanded} onToggle={toggle} />
       <div className="flex min-w-0 flex-1 flex-col">
@@ -45,5 +47,6 @@ export default function AppShell() {
       <AnswerAnnouncer />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
+    </ViewerProvider>
   )
 }

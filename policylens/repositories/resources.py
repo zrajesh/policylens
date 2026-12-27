@@ -39,6 +39,7 @@ from policylens.domain.models import (
     PendingUpload,
     PolicyView,
     RetryTicket,
+    StoredDocument,
     StoredFile,
     StoredQuestion,
     StreamedAnswer,
@@ -699,6 +700,17 @@ class SqlDocumentRepository:
                 await s.execute(select(*columns).where(Document.id == resource_id, Document.user_id == user_id))
             ).one_or_none()
         return OwnedDocument.model_validate(row, from_attributes=True) if row else None
+
+    async def stored(self, user_id: uuid.UUID, document_id: uuid.UUID) -> StoredDocument | None:
+        """A ready document's stored file (the viewer, 1.18); None for anyone else's or one not ready."""
+        query = select(Document.id, Document.storage_key, Document.filename, Document.pages).where(
+            Document.id == document_id, Document.user_id == user_id, Document.status == "ready"
+        )
+        async with self._sessions() as s:
+            row = (await s.execute(query)).one_or_none()
+        if row is None or not row.storage_key:
+            return None
+        return StoredDocument(document_id=row.id, storage_key=row.storage_key, filename=row.filename, pages=row.pages)
 
     async def ready_versions(self, user_id: uuid.UUID, policy_id: uuid.UUID | None) -> list[tuple[uuid.UUID, int]]:
         """(document id, version) of the user's ready documents, in one policy or all: what answers may

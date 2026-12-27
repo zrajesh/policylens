@@ -26,6 +26,7 @@ from policylens.api.schemas import (
     ConversationOut,
     ConversationPageOut,
     ConversationSummaryOut,
+    DocumentFileOut,
     DocumentListOut,
     MessagePageOut,
     PolicyNameIn,
@@ -53,6 +54,7 @@ from policylens.services.answers import (
     Token,
 )
 from policylens.services.conversations import CONVERSATIONS_DEFAULT, MESSAGES_DEFAULT, ConversationService
+from policylens.services.documents import DocumentFileService
 from policylens.services.policies import CURSOR_MAX, PAGE_DEFAULT, PAGE_MAX, PolicyService, parse_policy_id
 from policylens.services.query import QueryService
 from policylens.services.sessions import SessionService
@@ -188,6 +190,19 @@ def _add_status_routes(
         return StreamingResponse(body(), media_type="text/event-stream", headers=headers)
 
 
+def _add_document_file_route(
+    router: APIRouter, files: DocumentFileService, current: Callable[..., Awaitable[AnonymousSession]]
+) -> None:
+    CurrentSession = Annotated[AnonymousSession, Depends(current)]
+
+    # The document viewer's file (1.18): a short-lived signed link, never the bytes.
+    @router.get("/documents/{document_id}/file", response_model=DocumentFileOut)
+    async def document_file(document_id: str, session: CurrentSession, response: Response) -> DocumentFileOut:
+        link = await files.file_link(session, parse_document_id(document_id))
+        response.headers["Cache-Control"] = "no-store"
+        return DocumentFileOut.model_validate(link.model_dump())
+
+
 def _sse(name: str, data: str) -> str:
     return f"event: {name}\ndata: {data}\n\n"
 
@@ -273,6 +288,7 @@ def build_router(
     statuses: DocumentStatusService,
     answers: AnswerService,
     history: ConversationService,
+    files: DocumentFileService,
     trust_proxy: bool = False,
 ) -> APIRouter:
     guard = session_guard(sessions)
@@ -321,6 +337,9 @@ def build_router(
         return RunStatus(status=state.status, output=state.output)
 
     _add_status_routes(private, statuses, sessions, guard.current)
+
+    _add_document_file_route(private, files, guard.current)
+
     _add_answer_routes(private, answers, history, guard.current, ip)
 
     # Upload routes first: the cross-session test calls routes in order, and DELETE /policies/{id} last.

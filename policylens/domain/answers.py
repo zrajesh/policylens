@@ -89,6 +89,20 @@ class Passage:
     clause_ids: tuple[str, ...]
     page_start: int
     text: str
+    # (offset in the normalised text, page) where each page of the passage starts (1.18); empty for
+    # chunks indexed before page breaks were stored, which cite their first page.
+    page_breaks: tuple[tuple[int, int], ...] = ()
+
+    def page_at(self, quote: str) -> int:
+        """The page the quote starts on."""
+        at = _normal(self.text).find(_normal(quote))
+        page = self.page_start
+        if at < 0:
+            return page
+        for offset, number in self.page_breaks:
+            if offset <= at:
+                page = number
+        return page
 
     @staticmethod
     def from_payload(number: int, payload: dict[str, Any]) -> "Passage | None":
@@ -98,7 +112,8 @@ class Passage:
         except (KeyError, ValueError):
             return None
         # Instructions hidden in the document never reach the model or the citation check (1.19).
-        text = defang(str(payload.get("text") or ""))
+        raw = str(payload.get("text") or "")
+        text = defang(raw)
         if not text:
             return None
         clause_ids = tuple(str(c) for c in payload.get("clause_ids") or () if c)
@@ -111,6 +126,7 @@ class Passage:
             clause_ids=clause_ids,
             page_start=page if isinstance(page, int) and page > 0 else 1,
             text=text,
+            page_breaks=_normal_breaks(raw, text, payload.get("page_breaks")),
         )
 
 
@@ -272,6 +288,22 @@ def _normal(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+def _normal_breaks(raw: str, text: str, breaks: Any) -> tuple[tuple[int, int], ...]:
+    """The chunk's page breaks as offsets into its normalised text. Dropped when a guard removed part of
+    the text (the offsets would no longer line up) or when they are malformed."""
+    if not isinstance(breaks, list) or _normal(raw) != _normal(text):
+        return ()
+    found: list[tuple[int, int]] = []
+    for item in breaks:
+        if not (isinstance(item, list | tuple) and len(item) == 2):
+            return ()
+        offset, page = item
+        if not (isinstance(offset, int) and isinstance(page, int) and 0 <= offset <= len(raw) and page > 0):
+            return ()
+        found.append((len(re.sub(r"\s+", " ", raw[:offset]).lstrip().lower()), page))
+    return tuple(found)
+
+
 def _clause_at(passage: Passage, quote: str) -> str | None:
     """The clause of the passage the quote sits in: the last clause number that starts before it."""
     if not passage.clause_ids:
@@ -289,7 +321,7 @@ def _clause_at(passage: Passage, quote: str) -> str | None:
 def cite(passage: Passage, quote: str) -> Citation:
     return Citation(
         document_id=passage.document_id,
-        page=passage.page_start,
+        page=passage.page_at(quote),
         section=passage.section,
         clause_id=_clause_at(passage, quote),
         quote=quote,

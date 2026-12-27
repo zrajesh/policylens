@@ -28,6 +28,7 @@ from policylens.domain.models import (
     RetryTicket,
     RunState,
     ScanResult,
+    StoredDocument,
     StoredFile,
     StoredQuestion,
     StreamedAnswer,
@@ -183,6 +184,14 @@ class PolicyFieldStore(Protocol):
     async def current(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> list[SummaryField] | None:
         """The active version's fields in card order ([] before any were read); None if the policy is
         not the user's."""
+        ...
+
+
+class DocumentFiles(Protocol):
+    """A ready document's stored file, always through its owner."""
+
+    async def stored(self, user_id: uuid.UUID, document_id: uuid.UUID) -> StoredDocument | None:
+        """None for another user's, an unknown or a not-ready document."""
         ...
 
 

@@ -52,6 +52,14 @@ class UploadLinkOut(BaseModel):
     expires_at: datetime
 
 
+class DocumentFileOut(BaseModel):
+    # A signed GET link to the stored PDF, valid until expires_at; it needs no cookie.
+    url: str
+    expires_at: datetime
+    filename: str
+    pages: int | None
+
+
 class UploadTicketOut(BaseModel):
     document_id: uuid.UUID
     policy_id: uuid.UUID

@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import { collectCitations, ConversationCitationsContext } from './conversationCitations'
 import TurnView from './TurnView'
 import type { Turn } from './turns'
 
@@ -17,6 +18,8 @@ type Props = {
 export default function Transcript({ turns, refreshing, ...rest }: Props) {
   const list = useRef<HTMLOListElement>(null)
   const count = turns.length
+  const { documentNames } = rest
+  const citations = useMemo(() => collectCitations(turns.map((turn) => (turn.state === 'done' ? turn.answer : null)), documentNames), [turns, documentNames])
 
   // A new question scrolls into view.
   useEffect(() => {
@@ -27,6 +30,7 @@ export default function Transcript({ turns, refreshing, ...rest }: Props) {
   }, [count])
 
   return (
+    <ConversationCitationsContext.Provider value={citations}>
     <div role="log" aria-label="Conversation" aria-live="off" aria-busy={refreshing}>
       <ol ref={list} className="flex flex-col gap-6">
         {turns.map((turn) => (
@@ -34,5 +38,6 @@ export default function Transcript({ turns, refreshing, ...rest }: Props) {
         ))}
       </ol>
     </div>
+    </ConversationCitationsContext.Provider>
   )
 }

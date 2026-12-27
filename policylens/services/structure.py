@@ -88,6 +88,9 @@ class Chunk:
     context: str
     terms: list[str]
     tokens: int
+    # (character offset in `text`, page) where each page of the chunk starts, the first at 0. A citation
+    # names the page its quote starts on, not just the chunk's first page (1.18).
+    page_breaks: list[tuple[int, int]] = field(default_factory=list)
 
     @property
     def page_start(self) -> int:
@@ -274,6 +277,21 @@ def context_line(section: str, filename: str, clause_ids: list[str]) -> str:
     return f"From the {section} section of {filename}, {label} {clauses}."
 
 
+def _page_breaks(lines: list[Line], lead: int, length: int) -> list[tuple[int, int]]:
+    """Where each page starts in the chunk text ("\n"-joined lines, `lead` characters stripped)."""
+    breaks: list[tuple[int, int]] = []
+    offset = 0
+    for line in lines:
+        at = min(max(offset - lead, 0), length)
+        if not breaks or breaks[-1][1] != line.page:
+            if breaks and breaks[-1][0] == at:
+                breaks[-1] = (at, line.page)
+            else:
+                breaks.append((at, line.page))
+        offset += len(line.text) + 1
+    return breaks
+
+
 def structure(pages: list[str], filename: str) -> Structure:
     sections = split_sections(pages)
     glossary = build_glossary(sections)
@@ -282,9 +300,11 @@ def structure(pages: list[str], filename: str) -> Structure:
         pieces = [piece for clause in section.clauses for piece in _pieces(clause)]
         for group in _group(pieces):
             lines = [line for piece in group for line in piece.lines]
-            text = "\n".join(line.text for line in lines).strip()
+            joined = "\n".join(line.text for line in lines)
+            text = joined.strip()
             if not text:
                 continue
+            lead = len(joined) - len(joined.lstrip())
             clause_ids = list(dict.fromkeys(p.clause_id for p in group if p.clause_id is not None))
             chunks.append(
                 Chunk(
@@ -297,6 +317,7 @@ def structure(pages: list[str], filename: str) -> Structure:
                     context=context_line(section.title, filename, clause_ids),
                     terms=_terms_in(text, glossary),
                     tokens=sum(p.tokens for p in group),
+                    page_breaks=_page_breaks(lines, lead, len(text)),
                 )
             )
     return Structure(sections=sections, glossary=glossary, chunks=chunks)

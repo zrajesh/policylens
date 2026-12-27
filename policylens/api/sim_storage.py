@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request, Response
 
 from policylens.adapters.providers.storage import SimulatedStorage
 from policylens.core.errors import envelope
-from policylens.domain.errors import InvalidInput
+from policylens.domain.errors import InvalidInput, NotFound
 
 PREFIX = "/_sim/storage"
 _DENIED = "This upload link is not valid. Ask for a new one."
@@ -18,6 +18,15 @@ _DENIED = "This upload link is not valid. Ask for a new one."
 def object_cap(max_upload_bytes: int) -> int:
     """Storage takes files well over the upload limit, so complete is what refuses an oversized one."""
     return max_upload_bytes * 4
+
+
+async def _read(storage: SimulatedStorage, key: str) -> Response:
+    try:
+        content = await storage.get(key)
+    except NotFound:
+        return envelope("not_found", "This file is no longer stored.", 404)
+    # A signed read is for one browser: never kept by a shared cache.
+    return Response(content, media_type="application/pdf", headers={"Cache-Control": "private, no-store"})
 
 
 def build_sim_storage_router(storage: SimulatedStorage, max_object_bytes: int) -> APIRouter:
@@ -49,6 +58,6 @@ def build_sim_storage_router(storage: SimulatedStorage, max_object_bytes: int) -
     async def get_object(key: str, request: Request) -> Response:
         if not allowed(request, "GET", key):
             return envelope("forbidden", _DENIED, 403)
-        return Response(await storage.get(key), media_type="application/pdf")
+        return await _read(storage, key)
 
     return router

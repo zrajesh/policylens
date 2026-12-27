@@ -74,3 +74,8 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - 1.17 (evaluation 2, minor): after the move from /ask to /ask/:id, useRouteFocus moves focus to the H1, so the composer loses focus after the first answer.
 - 1.17 (evaluation 2, minor): pressing Retry on a lost or failed turn drops focus to <body> (the button unmounts); move it to the composer or the new turn.
 - 1.17 (evaluation 2, minor): a stopped first turn in a new conversation disappears on the move to /ask/:id (same cause as the dropped broken turn above).
+
+## 1.18 Document viewer (builder's notes)
+- Not yet built from UI_DESIGN 5.7: the thumbnail rail.
+- A parsed PDF is kept in the query cache for a minute after the viewer closes and is not destroyed when dropped; call `pdf.destroy()` on cache removal.
+- "Open original" gets a fresh link and then opens a tab; a strict pop-up blocker may refuse it after the request (an error line says so). Open the tab first only once a viewer shows a PDF in it.

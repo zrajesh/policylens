@@ -112,6 +112,24 @@ class UploadLink(BaseModel):
     expires_at: datetime
 
 
+class StoredDocument(BaseModel):
+    """A ready document's stored file, read through its owner (the viewer, 1.18)."""
+
+    document_id: uuid.UUID
+    storage_key: str
+    filename: str | None
+    pages: int | None
+
+
+class DocumentFileLink(BaseModel):
+    """A short-lived signed link to read one of the session's own stored PDFs."""
+
+    url: str
+    expires_at: datetime
+    filename: str
+    pages: int | None
+
+
 class UploadTicket(BaseModel):
     """A declared document waiting for its file, and where the browser sends the file."""
 

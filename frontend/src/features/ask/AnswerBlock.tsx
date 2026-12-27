@@ -1,6 +1,9 @@
 import { HeartHandshake, Siren } from 'lucide-react'
+import { useContext } from 'react'
+import { useOptionalDocumentViewer } from '@/features/viewer/ViewerProvider'
 import type { AnswerContract } from './api'
 import CitationCard from './CitationCard'
+import { ConversationCitationsContext } from './conversationCitations'
 import Conditions from './Conditions'
 import VerdictBadge from './VerdictBadge'
 
@@ -69,9 +72,22 @@ function EmergencyAnswer({ summary }: { summary: string }) {
 /** Verdict, summary, conditions, citations and follow-ups (UI_DESIGN.md 5.6). */
 export default function AnswerBlock({ answer, documentNames, onFollowUp, busy }: Props) {
   const { verdict, conditions, citations, follow_ups: followUps, safety = null, summary } = answer
+  const viewer = useOptionalDocumentViewer()
+  const conversation = useContext(ConversationCitationsContext)
   if (safety === 'emergency') return <EmergencyAnswer summary={summary} />
   const closest = verdict === 'unclear'
   const label = closest ? 'Closest clauses' : 'Citations'
+  const named = citations.map((citation) => ({
+    documentId: citation.document_id,
+    documentName: documentNames.get(citation.document_id) ?? 'Your policy',
+    page: citation.page,
+    quote: citation.quote,
+  }))
+  // Within the whole conversation when the answer is part of one, so previous and next walk all of it.
+  const openAt = (index: number) => {
+    const offset = conversation?.offsets.get(answer)
+    return conversation && offset !== undefined ? { citations: conversation.all, index: offset + index } : { citations: named, index }
+  }
   return (
     <article aria-label="Answer" className="rounded-lg border border-border bg-surface p-4 shadow-elev-1 sm:p-5">
       {verdict === 'not_applicable' && citations.length === 0 ? null : <VerdictBadge verdict={verdict} />}
@@ -87,7 +103,8 @@ export default function AnswerBlock({ answer, documentNames, onFollowUp, busy }:
                 key={index}
                 citation={citation}
                 marker={index + 1}
-                documentName={documentNames.get(citation.document_id) ?? 'Your policy'}
+                documentName={named[index]?.documentName ?? 'Your policy'}
+                onOpen={viewer ? (opener) => viewer.open(openAt(index), opener) : undefined}
               />
             ))}
           </ul>

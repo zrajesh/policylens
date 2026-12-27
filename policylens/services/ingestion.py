@@ -68,6 +68,7 @@ def payload(chunk: Chunk, ref: DocumentRef, version: int) -> dict[str, Any]:
         "pages": chunk.pages,
         "page_start": chunk.page_start,
         "page_end": chunk.page_end,
+        "page_breaks": [list(b) for b in chunk.page_breaks],
         "position": chunk.position,
         "tokens": chunk.tokens,
         "chunk_hash": hashlib.sha256(chunk.text.encode()).hexdigest(),

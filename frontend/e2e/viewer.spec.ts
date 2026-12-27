@@ -7,6 +7,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { longPolicyPdf, SYNTHETIC_QUESTIONS } from './longPolicyPdf'
+import { policyPdf } from './policyPdf'
 import { settled } from './settled'
 import { uploadPolicy } from './upload'
 
@@ -121,10 +122,12 @@ test.describe('citations open in the viewer', () => {
     await expect(panel.getByText(/^\d+ of \d+ matches$/)).toBeVisible()
 
     // Open the original: a fresh signed link to the stored PDF, in a new tab.
+    // Headless Chromium downloads a PDF rather than showing it, so wait for the new tab's request.
     const popup = page.waitForEvent('popup')
+    const fetched = page.context().waitForEvent('request', (req) => /\/_sim\/storage\/documents\//.test(req.url()))
     await panel.getByRole('button', { name: 'Open original' }).click()
     const tab = await popup
-    await expect.poll(() => tab.url()).toMatch(/\/_sim\/storage\/documents\//)
+    await fetched
     await tab.close()
 
     // Escape closes the viewer and gives focus back to the citation.
@@ -140,35 +143,46 @@ test.describe('citations open in the viewer', () => {
     await closeViewer(page)
   })
 
-  test('the synthetic set: at least 95% of citations open on the right page with the quote highlighted', async ({ page }, info) => {
+  test('the synthetic set: at least 95% of citations open on the right page with the quote highlighted', async ({ browser }, info) => {
     test.skip(info.project.name === 'mobile', 'measured once, on desktop; the mobile sheet uses the same viewer')
-    test.setTimeout(240_000)
-    await startSession(page)
+    test.setTimeout(300_000)
     let opened = 0
     let right = 0
     const misses: string[] = []
     for (const seed of [3, 11]) {
+      // A session per policy: one session may ask 60 questions an hour.
       // oxlint-disable-next-line no-await-in-loop -- one policy at a time keeps the run predictable
-      const { policyId } = await readyPolicy(page.request, seed)
-      // oxlint-disable-next-line no-await-in-loop -- as above
-      const { id, citations } = await askAll(page.request, policyId, SYNTHETIC_QUESTIONS)
-      // oxlint-disable-next-line no-await-in-loop -- as above
-      await page.goto(`/ask/${id}`)
-      const cards = page.getByRole('button', { name: /^Open citation/ })
-      // oxlint-disable-next-line no-await-in-loop -- as above
-      await expect(cards).toHaveCount(citations.length)
-      for (const [index, citation] of citations.entries()) {
-        opened += 1
-        // oxlint-disable-next-line no-await-in-loop -- each citation is opened and checked in turn
-        await cards.nth(index).click()
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+      try {
         // oxlint-disable-next-line no-await-in-loop -- as above
-        const shown = await highlight(page).catch(() => ({ page: 0, text: '' }))
-        const quote = normal(citation.quote)
-        const text = normal(shown.text)
-        if (shown.page === citation.page && text.length > 0 && quote.includes(text) && text.length >= quote.length * 0.8) right += 1
-        else misses.push(`${citation.page} → ${shown.page}: ${quote.slice(0, 50)}`)
+        const page = await context.newPage()
         // oxlint-disable-next-line no-await-in-loop -- as above
-        await closeViewer(page)
+        await startSession(page)
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        const { policyId } = await readyPolicy(page.request, seed)
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        const { id, citations } = await askAll(page.request, policyId, SYNTHETIC_QUESTIONS)
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await page.goto(`/ask/${id}`)
+        const cards = page.getByRole('button', { name: /^Open citation/ })
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await expect(cards).toHaveCount(citations.length)
+        for (const [index, citation] of citations.entries()) {
+          opened += 1
+          // oxlint-disable-next-line no-await-in-loop -- each citation is opened and checked in turn
+          await cards.nth(index).click()
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          const shown = await highlight(page).catch(() => ({ page: 0, text: '' }))
+          const quote = normal(citation.quote)
+          const text = normal(shown.text)
+          if (shown.page === citation.page && text.length > 0 && quote.includes(text) && text.length >= quote.length * 0.8) right += 1
+          else misses.push(`${citation.page} → ${shown.page}: ${quote.slice(0, 50)}`)
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await closeViewer(page)
+        }
+      } finally {
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await context.close()
       }
     }
     expect(opened).toBeGreaterThanOrEqual(40)
@@ -245,4 +259,61 @@ test('the viewer shows loading, then an error with a Retry that works', async ({
   await panel.getByRole('button', { name: 'Retry' }).click()
   await retried
   await highlight(page)
+})
+
+test('from 1440 px the viewer docks beside the conversation, and Escape closes it', async ({ page }, info) => {
+  test.skip(info.project.name === 'mobile', 'the docked layout needs a 1440 px wide screen')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await startSession(page)
+  const { policyId } = await readyPolicy(page.request, 3)
+  const { id, citations } = await askAll(page.request, policyId, ['Is maternity covered?'])
+  await page.goto(`/ask/${id}`)
+  const card = page.getByRole('button', { name: /^Open citation/ }).first()
+  await card.click()
+  const docked = page.getByRole('complementary', { name: 'Document viewer' })
+  await expect(docked.locator('mark[data-citation-highlight]').first()).toBeVisible()
+  expect((await highlight(page)).page).toBe(citations[0]?.page)
+  // Docked, not a dialog: the conversation stays usable beside it.
+  await expect(page.getByRole('dialog', { name: 'Document viewer' })).toHaveCount(0)
+  await expect(page.getByLabel('Your question')).toBeEditable()
+  await axe(page)
+  await page.keyboard.press('Escape')
+  await expect(docked.getByText('Choose a citation in the answer')).toBeVisible()
+  await expect(card).toBeFocused()
+})
+
+test("a key number's Source opens the viewer at its clause", async ({ page }) => {
+  await startSession(page)
+  const done = await uploadPolicy(page.request, 'arogya-shield.pdf', policyPdf())
+  const { policy_id: id } = (await done.json()) as { policy_id: string }
+  await expect
+    .poll(async () => ((await (await page.request.get('/api/v1/policies')).json()) as Listed).items.find((item) => item.id === id)?.status, { timeout: 30_000 })
+    .toBe('ready')
+  await page.goto(`/policies/${id}`)
+  const source = page.getByRole('button', { name: 'Source for Sum insured' }).first()
+  await source.click()
+  await page.getByRole('button', { name: 'Open in document' }).click()
+  const shown = await highlight(page)
+  expect(shown.page).toBe(1)
+  expect(normal(shown.text)).toContain('5,00,000')
+  await closeViewer(page)
+  await expect(source).toBeFocused()
+})
+
+test('on a phone the viewer is a bottom sheet that opens at half height and expands', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mobile', 'the bottom sheet is the phone layout')
+  await startSession(page)
+  const { policyId } = await readyPolicy(page.request, 3)
+  const { id } = await askAll(page.request, policyId, ['Is maternity covered?'])
+  await page.goto(`/ask/${id}`)
+  await page.getByRole('button', { name: /^Open citation/ }).first().click()
+  const sheet = viewer(page)
+  await highlight(page)
+  const height = page.viewportSize()?.height ?? 0
+  await expect.poll(async () => Math.round(((await sheet.boundingBox())?.height ?? 0) / height * 100)).toBe(50)
+  await sheet.getByRole('button', { name: 'Expand document' }).click()
+  await expect.poll(async () => Math.round(((await sheet.boundingBox())?.height ?? 0) / height * 100)).toBe(95)
+  await sheet.getByRole('button', { name: 'Shrink document' }).click()
+  await expect.poll(async () => Math.round(((await sheet.boundingBox())?.height ?? 0) / height * 100)).toBe(50)
+  await axe(page)
 })
