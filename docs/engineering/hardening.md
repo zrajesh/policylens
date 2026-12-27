@@ -25,3 +25,12 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - Re-indexing deletes then upserts, so for a moment a document has no chunks.
 - With `.env.example` copied to `.env`, the empty `INNGEST_EVENT_KEY=` makes the SDK post to `/e/` and every
   complete fails against the dev server; empty keys should be treated as unset.
+
+## 1.13 Policy summary extraction
+- The accuracy test scores the generator's text, not the parsed PDF; through the parser it is 96.1%, because the
+  test PDF writer (Helvetica Type1) garbles "₹" and those amounts aren't recognised. Score through the parser.
+- `key_sub_limits` silently drops an amount it can't read and keeps confidence 0.9; a partial list should need review.
+- The synthetic set uses the extractor's own phrasings; a differently worded policy got 7 of 14 fields (the rest
+  marked needs review, none wrong). An LLM pass (ADR 0010) or more varied wordings would help.
+- Fields from the preamble (insurer, plan, period, sum insured) have no clause_id; the 1.14 card should link the section.
+- Sentence splitting after "Rs." or a clause title like "Deductible." loses the value.

@@ -463,12 +463,12 @@
         "Fields below the confidence threshold are marked needs review",
         "Field accuracy on the synthetic evaluation set is at least 90%"
       ],
-      "passes": false,
-      "evidence": "",
+      "passes": true,
+      "evidence": "Evaluator PASS (evaluation 1, 2026-12-27, CI green): on real uploads every extracted field carries a citation whose quote is on the cited page and in a stored chunk with the same section and clause; needs_review follows the 0.75 threshold; accuracy 100% in process and 96.1% through the real parser on the 40-policy synthetic set; summary is owner-only (404 other session, 401 no session).",
       "attempts": 0,
       "blocked": false,
       "blocked_reason": "",
-      "notes": "Built on main ahead of 1.9 and 1.10 passing (2026-12-27): acceptance tests 23637d5 (failed at that commit: no summary module), code 5010d16, ADR 0010, migration 0007 (policy_fields.section, quote). Rule-based extraction of the 14 F3 fields during ingestion, each with document, page, section, clause and quote; confidence 0.9/0.6/0.5 with threshold 0.75; GET /policies/{id}/summary (owner only). 100% on the 40-policy synthetic evaluation set. Not evaluated, since it depends on 1.10.",
+      "notes": "Built on main ahead of 1.9 and 1.10 passing (2026-12-27): acceptance tests 23637d5 (failed at that commit: no summary module), code 5010d16, ADR 0010, migration 0007 (policy_fields.section, quote). Rule-based extraction of the 14 F3 fields during ingestion, each with document, page, section, clause and quote; confidence 0.9/0.6/0.5 with threshold 0.75; GET /policies/{id}/summary (owner only). 100% on the 40-policy synthetic evaluation set. Not evaluated, since it depends on 1.10. | Evaluation 1 PASS (2026-12-27). Minors to hardening.md (rupee sign lost in test PDFs, incomplete sub-limit lists not flagged, set mirrors extractor phrasing, preamble fields have no clause_id, 'Rs.' sentence split).",
       "mvp": true,
       "deferred": false
     },
