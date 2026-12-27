@@ -2,7 +2,7 @@
 
 Status: WAITING
 Lock:
-Last run: 2026-12-27T20:45Z
+Last run: 2026-12-27T20:50Z
 No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
@@ -63,6 +63,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 | 2026-12-27 13:10 | 1.14, 1.16, 1.19 | init.sh green. 1.14 (Home and policy detail, ADR 0013; lazy routes, app route 162.1 KB): acceptance tests 7169695, code ba86eb6; evaluation 1 FAIL (header insurer/plan/period not marked needs review, no Source; waiting dates from an unsure period), fixed in 8d057e1; evaluation 2 PASS. 1.16 (conversations list and history API, ADR 0014): tests 51df310, code 61d8dae; evaluation 1 PASS. 1.19 (safety guardrails, ADR 0015): tests 04aeac1, code 9f756dd, CI green; evaluation 1 FAIL: rule-based guards overfit the builder's set (emergency recall 35% on a fresh set, self-harm intent missed, advice and reworded injections leak, insurance questions redirected); findings in features.json notes, not re-evaluated. CI was red once on 8d057e1 (1.19 acceptance tests pushed ahead of their code). Minors to hardening.md. |
 | 2026-12-27 20:12 | 1.18 | init.sh green. The 17:11Z run built 1.18 (tests 7ace34c, code 5224108, evaluation-1 fixes 02a586c, CI green) but left no log line and a stale lock. 1.18 evaluation 2 PASS at 02a586c (648/648 citation opens right). Minors to hardening.md. Only 1.19 (owner decision) and M.1 (needs 1.19) remain: Status WAITING. |
+| 2026-12-27 17:11 | 1.18 | init.sh green. 1.19 left alone (owner decision). 1.18 built: acceptance tests 7ace34c (pushed with the code), code 5224108 (GET /documents/{id}/file with 2-minute signed links, chunk page breaks so citations name the page their quote is on, lazy pdf.js viewer, ADR 0017), CI green. Evaluation 1 FAIL (page label one page behind; first-open race left page 1 unhighlighted), fixed in 02a586c, CI green. Evaluation 2 at 02a586c FAIL (Zoom moved the view off the quote, label stale); fixed in 2a3a110 with regression tests, full suites green. Meanwhile the 20:11Z run took the lock as stale and its own evaluation 2 of 02a586c passed 1.18; that PASS stands (passes is not the builder's to change). The zoom fix is not independently evaluated. |
 
 ## Change requests from the owner
 
@@ -73,6 +74,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Blockers
 
+- 2026-12-27 20:50Z: two build runs overlapped again. The 17:11Z run was still evaluating 1.18 when its lock turned 2 hours old, and the 20:11Z run took over. The two evaluations of 02a586c disagreed: PASS, and FAIL on Zoom losing the place. The zoom fix is in 2a3a110 and was not evaluated; M.1's walkthrough will cover it. Owner: consider a longer lock window (runs with two evaluations take over 3 hours).
 - 2026-12-27 20:45Z: **Status WAITING.** Every MVP feature but 1.19 and M.1 passes; 1.19 needs the owner's choice below, and M.1 depends on it. Owner: pick option (a), (b) or (c) for 1.19 (add it under Change requests), set Status back to `IN PROGRESS`, and resume the schedule.
 - 2026-12-27 14:10Z: **1.19 (safety guardrails) needs an owner decision.** The rule-based guards were rewritten to generalise
   and now pass three independently written held-out sets, but on a fourth set never used for tuning, emergency recall is 72%
