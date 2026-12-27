@@ -66,8 +66,11 @@ Status: accepted. Reversible choices made while building 1.9. Replaces the `POST
   a retried complete re-queues a kept document that is not yet being read. "Delete my data" and the
   sweep delete every object under the user's `uploads/` and `documents/` prefixes, so an upload object
   no row points at never outlives the session's data.
-- **Browser timeouts.** Every API call ends after 30 s and a PUT after 3 minutes, each in an error with
-  Retry; an upload in progress can be cancelled. A cancelled or timed-out attempt is resumed, not undone.
+- **Browser timeouts.** Every API call ends after 30 s, in an error with Retry. A PUT may take as long
+  as its file needs at about 48 KB/s (below Fast 3G), never less than 3 minutes and never past its link:
+  the link's 10 minutes are counted from when the browser received the ticket, on its monotonic clock,
+  so a wrong device clock never shortens an upload. Cancel stops any step at once (hashing, an API call
+  or the PUT). A cancelled or timed-out attempt is resumed, not undone.
 - **Known limits.** Complete hashes up to 25 MB under the background storage budget (30 s per attempt),
   not the 2 s request-path budget. A PUT that lands after complete, after its policy was deleted or after
   "Delete my data" leaves an orphan under `uploads/` until the lifecycle rule removes it a day later (the

@@ -6,7 +6,7 @@ import { EVENT_ID, errorEnvelope, sampleTicket } from '@/mocks/handlers'
 import { server } from '@/mocks/server'
 import { renderWithQuery } from '@/test/render'
 import { timeouts } from '@/lib/api'
-import { putTimeoutMs, sha256Hex, uploadTimeouts } from './api'
+import { LINK_LIFETIME_MS, linkLeftMs, putTimeoutMs, sha256Hex, uploadTimeouts } from './api'
 import UploadPanel from './UploadPanel'
 
 const pdf = () => new File(['%PDF-1.7 synthetic'], 'sample-policy.pdf', { type: 'application/pdf' })
@@ -476,27 +476,48 @@ describe('UploadPanel when the upload stalls', () => {
   })
 })
 
-const inTenMinutes = (now: number) => new Date(now + 10 * 60_000).toISOString()
 const MB = 1024 * 1024
 
 describe('putTimeoutMs', () => {
   it('gives a large file the time it needs on a slow link (Fast 3G is about 94 KB/s up)', () => {
-    const now = Date.parse('2026-12-27T10:00:00Z')
     for (const size of [20 * MB, 25 * MB]) {
       const fast3g = (size / (94 * 1024)) * 1000
-      expect(putTimeoutMs(size, inTenMinutes(now), now)).toBeGreaterThan(fast3g * 1.3)
+      expect(putTimeoutMs(size, LINK_LIFETIME_MS)).toBeGreaterThan(fast3g * 1.3)
     }
   })
 
   it('never goes below the minimum for small files', () => {
-    const now = Date.now()
-    expect(putTimeoutMs(10_000, inTenMinutes(now), now)).toBe(uploadTimeouts.minPutMs)
+    expect(putTimeoutMs(10_000, LINK_LIFETIME_MS)).toBe(uploadTimeouts.minPutMs)
   })
 
   it('never outlasts the signed link', () => {
-    const now = Date.parse('2026-12-27T10:00:00Z')
-    expect(putTimeoutMs(25 * MB, new Date(now + 60_000).toISOString(), now)).toBe(60_000)
-    expect(putTimeoutMs(25 * MB, new Date(now - 5_000).toISOString(), now)).toBe(1_000)
-    expect(putTimeoutMs(25 * MB, 'not a date', now)).toBeGreaterThan(uploadTimeouts.minPutMs)
+    expect(putTimeoutMs(25 * MB, 60_000)).toBe(60_000)
+    expect(putTimeoutMs(25 * MB, -5_000)).toBe(1_000)
+  })
+
+  it('measures the link from when the ticket arrived, not by the wall clock', () => {
+    expect(linkLeftMs({ receivedAt: 1_000 }, 1_000)).toBe(LINK_LIFETIME_MS)
+    expect(linkLeftMs({ receivedAt: 1_000 }, 61_000)).toBe(LINK_LIFETIME_MS - 60_000)
+  })
+})
+
+describe('UploadPanel on a device whose clock is wrong', () => {
+  it.each([15, -15])('uploads normally with the clock %i minutes off', async (minutes) => {
+    const real = Date.now
+    const skew = minutes * 60_000
+    Date.now = () => real() + skew
+    server.use(
+      http.put('/_sim/storage/*', async () => {
+        await delay(1_200) // longer than the 1 s a wrong clock used to leave
+        return new HttpResponse(null, { status: 200 })
+      }),
+      http.get('/api/v1/runs/:id', () => HttpResponse.json({ status: 'Completed', output: { ingested: 4 } })),
+    )
+    try {
+      await uploadFile()
+      expect(await screen.findByText(/sections from/, {}, { timeout: 4_000 })).toHaveTextContent('Read 4 sections')
+    } finally {
+      Date.now = real
+    }
   })
 })

@@ -8,6 +8,9 @@ type UploadTicket = {
   document_id: string
   policy_id: string
   upload: { url: string; method: string; headers: Record<string, string>; expires_at: string }
+  // When this browser received the ticket (performance.now()). The link's time left is measured from
+  // here, not from `expires_at`, so a device clock that is wrong never shortens or kills an upload.
+  receivedAt: number
 }
 
 // What an attempt that did not finish left behind, so the next attempt picks up where it stopped
@@ -27,13 +30,19 @@ export const CANCELLED = 'Upload cancelled. Choose Retry to carry on, or pick an
 // The PUT may take as long as the file needs at a slow upload speed (about 400 kbps, below Fast 3G), and
 // never less than `minPutMs`, but never longer than its signed link is valid. Tests shorten it.
 export const uploadTimeouts = { minPutMs: 180_000, slowBytesPerSecond: 48 * 1024 }
+// The API signs upload links for 10 minutes (ADR 0008); a little is kept back for the request's way out.
+export const LINK_LIFETIME_MS = 10 * 60_000 - 15_000
 
-export function putTimeoutMs(sizeBytes: number, expiresAt: string, now = Date.now()): number {
+// How long the ticket's link has left, by this browser's monotonic clock (never the wall clock).
+export function linkLeftMs(ticket: Pick<UploadTicket, 'receivedAt'>, now = performance.now()): number {
+  return LINK_LIFETIME_MS - (now - ticket.receivedAt)
+}
+
+export function putTimeoutMs(sizeBytes: number, linkLeft: number): number {
   const { minPutMs, slowBytesPerSecond } = uploadTimeouts
   const needed = Math.max(minPutMs, Math.ceil((sizeBytes / slowBytesPerSecond) * 1000))
-  const linkLeft = Date.parse(expiresAt) - now
   // A link about to expire still gets a moment, so the attempt ends in a clear error rather than at once.
-  return Number.isFinite(linkLeft) ? Math.min(needed, Math.max(1_000, linkLeft)) : needed
+  return Math.min(needed, Math.max(1_000, linkLeft))
 }
 const json = { 'Content-Type': 'application/json' }
 
@@ -60,8 +69,8 @@ function refused(err: unknown): err is ApiError {
 
 // The file goes straight to storage on the signed link: no cookie, no API headers, only the signed ones.
 async function putToStorage(ticket: UploadTicket, file: File, signal?: AbortSignal): Promise<void> {
-  const { url, method, headers, expires_at: expiresAt } = ticket.upload
-  const limit = deadline(putTimeoutMs(file.size, expiresAt), signal)
+  const { url, method, headers } = ticket.upload
+  const limit = deadline(putTimeoutMs(file.size, linkLeftMs(ticket)), signal)
   let res: Response
   try {
     res = await fetch(url, { method, headers, body: file, credentials: 'omit', signal: limit.signal })
@@ -98,7 +107,7 @@ async function resume(ticket: UploadTicket, file: File, signal?: AbortSignal): P
     return await complete(ticket, signal)
   } catch (err) {
     if (!refused(err)) throw err
-    if (err.code !== 'upload_missing' || Date.parse(ticket.upload.expires_at) <= Date.now()) return null
+    if (err.code !== 'upload_missing' || linkLeftMs(ticket) <= 0) return null
   }
   await putToStorage(ticket, file, signal)
   return complete(ticket, signal)
@@ -159,7 +168,8 @@ export async function uploadPdf(file: File, leftover: Leftover = noLeftover(), s
   try {
     const declaration = { filename: file.name, size_bytes: file.size, sha256, content_type: contentType(file) }
     const init = { method: 'POST', headers: json, body: JSON.stringify(declaration) }
-    const ticket = await call<UploadTicket>(`/api/v1/policies/${policy.id}/documents`, init, signal)
+    const declared = await call<Omit<UploadTicket, 'receivedAt'>>(`/api/v1/policies/${policy.id}/documents`, init, signal)
+    const ticket: UploadTicket = { ...declared, receivedAt: performance.now() }
     Object.assign(leftover, { ticket, sha256 })
     await putToStorage(ticket, file, signal)
     const accepted = await complete(ticket, signal)
