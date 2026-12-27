@@ -181,7 +181,11 @@ test('an upload in progress can be cancelled, and Retry carries on without anoth
     mimeType: 'application/pdf',
     buffer: unique('Maternity cover after 24 months.'),
   })
+  // Cancel only once the file is on its way to storage: the policy exists and the browser knows it,
+  // so the test is about cancelling an upload, not about a create call still in flight.
+  const putSent = page.waitForRequest((req) => req.method() === 'PUT' && new URL(req.url()).pathname.startsWith('/_sim/storage/'))
   await page.getByRole('button', { name: 'Read policy' }).click()
+  await putSent
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByRole('alert')).toContainText('Upload cancelled')
   hold = false
