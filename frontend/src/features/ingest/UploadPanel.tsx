@@ -3,7 +3,7 @@ import { ApiError, errorMessage } from '@/lib/api'
 import useIngest from './useIngest'
 
 // Refusals a retry can't fix: the server's message says what to do instead.
-const FINAL_CODES = new Set(['policy_limit_reached', 'duplicate_document', 'not_a_pdf', 'file_too_large'])
+const FINAL_CODES = new Set(['policy_limit_reached', 'duplicate_document', 'not_a_pdf', 'file_too_large', 'not_retryable'])
 
 function canRetry(error: unknown): boolean {
   return !(error instanceof ApiError && FINAL_CODES.has(error.code))
@@ -11,7 +11,7 @@ function canRetry(error: unknown): boolean {
 
 export default function UploadPanel() {
   const [file, setFile] = useState<File | null>(null)
-  const { state, start, cancel, cancellable } = useIngest()
+  const { state, start, retry, cancel, cancellable } = useIngest()
   const busy = state.kind === 'working'
 
   function handleSubmit(event?: FormEvent) {
@@ -67,7 +67,7 @@ export default function UploadPanel() {
           <span aria-hidden="true">⚠</span>
           <span>{errorMessage(state.error)}</span>
           {canRetry(state.error) ? (
-            <button type="button" onClick={() => handleSubmit()} className="min-h-11 px-2 font-medium text-primary underline">
+            <button type="button" onClick={() => retry(file)} className="min-h-11 px-2 font-medium text-primary underline">
               Retry
             </button>
           ) : null}

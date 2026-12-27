@@ -63,6 +63,33 @@ describe('UploadPanel', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it('after the file was added but could not be read, Retry reads the same document again and adds no policy', async () => {
+    const calls: string[] = []
+    let runs = 0
+    server.use(
+      http.post('/api/v1/policies', () => {
+        calls.push('create policy')
+        return HttpResponse.json({ id: 'policy-1', name: 'sample-policy', status: 'processing' }, { status: 201 })
+      }),
+      http.post('/api/v1/documents/:id/retry', ({ params }) => {
+        calls.push(`retry ${String(params.id)}`)
+        return HttpResponse.json({ event_id: 'RETRYEVENT0001', policy_id: 'policy-1', document_id: 'document-1' }, { status: 202 })
+      }),
+      http.get('/api/v1/runs/:id', ({ params }) => {
+        runs += 1
+        return params.id === EVENT_ID
+          ? HttpResponse.json({ status: 'Failed', output: { message: "We couldn't read this file. It may be scanned at low quality. Try a clearer copy." } })
+          : HttpResponse.json({ status: 'Completed', output: { ingested: 5 } })
+      }),
+    )
+    const user = await uploadFile()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try a clearer copy')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/sections from/)).toHaveTextContent('Read 5 sections')
+    expect(calls).toEqual(['create policy', 'retry document-1'])
+    expect(runs).toBeGreaterThanOrEqual(2)
+  })
+
   it('explains a network failure (offline)', async () => {
     server.use(http.post('/api/v1/policies', () => HttpResponse.error()))
     await uploadFile()

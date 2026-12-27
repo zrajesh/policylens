@@ -99,3 +99,25 @@ test('the library shows a skeleton while it loads, and an error with a working R
   await expect(library.getByText(/No policies yet/)).toBeVisible()
   await expect(library).not.toHaveAttribute('aria-busy', 'true')
 })
+
+test("the upload panel's Retry reads the same document again and never adds another policy", async ({ page }) => {
+  await page.goto('/policies')
+  await page.getByLabel('Policy PDF', { exact: true }).setInputFiles({ name: 'scan.pdf', mimeType: 'application/pdf', buffer: blank() })
+  await page.getByRole('button', { name: 'Read policy' }).click()
+  const alert = page.getByRole('alert').filter({ hasText: 'Try a clearer copy' }).first()
+  await expect(alert).toBeVisible({ timeout: 30_000 })
+  const library = page.getByRole('region', { name: 'Your library' })
+  await expect(library.getByRole('listitem')).toHaveCount(1)
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const retried = page.waitForResponse((res) => /\/api\/v1\/documents\/[^/]+\/retry$/.test(new URL(res.url()).pathname))
+    // oxlint-disable-next-line no-await-in-loop -- each Retry waits for the one before
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    // oxlint-disable-next-line no-await-in-loop
+    expect((await retried).status()).toBe(202)
+    // oxlint-disable-next-line no-await-in-loop
+    await expect(page.getByRole('alert').filter({ hasText: 'Try a clearer copy' }).first()).toBeVisible({ timeout: 30_000 })
+  }
+  await expect(library.getByRole('listitem')).toHaveCount(1)
+  const listed = await page.request.get('/api/v1/policies')
+  expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(1)
+})

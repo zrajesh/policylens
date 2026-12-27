@@ -37,3 +37,6 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - 1.11: cap open status streams per session (each one polls the database every second for up to 5 minutes).
 - 1.11: report page progress during parsing ("Reading page 12 of 48…", UI_DESIGN.md 9).
 - Bundle: the app route is at 166.4 KB of its 170 KB budget after 1.11; split routes (lazy screens) before 1.14/1.17 add more.
+- 1.11 (evaluation 1, minor): after a library Retry succeeds the button disappears and focus falls to <body>; move focus to the row or its status.
+- 1.11 (evaluation 1, minor): the failed badge says "Couldn't read" for every reason, including index_failed; word it per reason.
+- 1.11 (evaluation 1, minor): each open /policies tab keeps an SSE stream (two queries a second); several tabs on HTTP/1.1 use up the browser's per-host connections, and graceful shutdown waits for open streams.
