@@ -79,10 +79,10 @@ test('Home shows a skeleton while policies load', async ({ page }) => {
 })
 
 test('Home shows an error with a working Retry when policies fail to load', async ({ page }) => {
-  let failures = 1
+  // Fails until Retry is pressed (the app also retries by itself first).
+  let failing = true
   await page.route((url) => url.pathname === POLICIES, async (route) => {
-    if (failures > 0) {
-      failures -= 1
+    if (failing) {
       await route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'Something went wrong on our side.', request_id: 'req-e2e' } } })
       return
     }
@@ -91,6 +91,7 @@ test('Home shows an error with a working Retry when policies fail to load', asyn
   await page.goto('/home')
   const policies = page.getByRole('region', { name: 'Your policies' })
   await expect(policies.getByRole('alert')).toContainText('Something went wrong on our side.')
+  failing = false
   const listed = page.waitForResponse((res) => new URL(res.url()).pathname === POLICIES && res.ok())
   await policies.getByRole('button', { name: 'Retry' }).click()
   await listed

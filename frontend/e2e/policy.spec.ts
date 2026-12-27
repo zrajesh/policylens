@@ -80,11 +80,11 @@ test('the summary shows a skeleton while it loads, and an error with a working R
   const id = await readyPolicy(page)
   let release: () => void = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
-  let failures = 1
+  // Fails until Retry is pressed (the app also retries by itself first).
+  let failing = true
   await page.route((url) => url.pathname === summaryPath(id), async (route) => {
     await held
-    if (failures > 0) {
-      failures -= 1
+    if (failing) {
       await route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'Something went wrong on our side.', request_id: 'req-e2e' } } })
       return
     }
@@ -95,6 +95,7 @@ test('the summary shows a skeleton while it loads, and an error with a working R
   await expect(card.getByText('Loading the summary…')).toBeVisible()
   release()
   await expect(card.getByRole('alert')).toContainText('Something went wrong on our side.')
+  failing = false
   await card.getByRole('button', { name: 'Retry' }).click()
   await expect(card.getByRole('group', { name: 'Sum insured' })).toContainText('₹5,00,000')
 })
