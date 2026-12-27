@@ -1,0 +1,248 @@
+// Acceptance for feature 1.18, the document viewer, in the real app against the real API (simulated providers).
+// 1. A citation opens the correct page with the quote highlighted on the synthetic set at least 95% of the time.
+// 2. The viewer is not in the initial bundle.
+// 3. Another user's document URL is refused.
+// Plus every state of the viewer's data (loading, data, error with a working Retry), its toolbar, and axe
+// on desktop and mobile in both themes. Synthetic data only.
+import { AxeBuilder } from '@axe-core/playwright'
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import { longPolicyPdf, SYNTHETIC_QUESTIONS } from './longPolicyPdf'
+import { settled } from './settled'
+import { uploadPolicy } from './upload'
+
+const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
+const CSRF = { 'X-Requested-With': 'policylens' }
+const VIEWER_CHUNK = /\/assets\/(DocumentViewer|pdf)[^/]*\.m?js/
+
+type Listed = { items: { id: string; status: string }[] }
+type Citation = { document_id: string; page: number; quote: string }
+
+const normal = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase()
+
+async function axe(page: Page) {
+  await settled(page)
+  const { violations } = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze()
+  expect(violations.map(({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target.join(' ')).join(', ')}`)).toEqual([])
+}
+
+async function startSession(page: Page) {
+  await page.goto('/home')
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+}
+
+async function readyPolicy(request: APIRequestContext, seed: number): Promise<{ policyId: string; documentId: string }> {
+  const done = await uploadPolicy(request, `synthetic-${seed}.pdf`, longPolicyPdf(seed))
+  expect(done.status()).toBe(202)
+  const { policy_id: policyId, document_id: documentId } = (await done.json()) as { policy_id: string; document_id: string }
+  await expect
+    .poll(async () => ((await (await request.get('/api/v1/policies')).json()) as Listed).items.find((item) => item.id === policyId)?.status, { timeout: 30_000 })
+    .toBe('ready')
+  return { policyId, documentId }
+}
+
+/** Asks through the API (the Ask screen is 1.17's), returning the conversation and every citation. */
+async function askAll(request: APIRequestContext, policyId: string, questions: string[]): Promise<{ id: string; citations: Citation[] }> {
+  const made = await request.post('/api/v1/conversations', { headers: CSRF, data: { policy_id: policyId } })
+  const { id } = (await made.json()) as { id: string }
+  const citations: Citation[] = []
+  for (const question of questions) {
+    // oxlint-disable-next-line no-await-in-loop -- questions of one conversation are asked in turn
+    const sent = await request.post(`/api/v1/conversations/${id}/messages`, { headers: CSRF, data: { question } })
+    expect(sent.status()).toBe(200)
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    const body = await sent.text()
+    const answer = body
+      .split('\n\n')
+      .filter((block) => block.includes('event: answer'))
+      .map((block) => JSON.parse(block.split('\n').find((line) => line.startsWith('data:'))!.slice(5)) as { answer: { citations: Citation[] } })[0]
+    citations.push(...(answer?.answer.citations ?? []))
+  }
+  return { id, citations }
+}
+
+function viewer(page: Page): Locator {
+  return page.getByRole('dialog', { name: 'Document viewer' }).or(page.getByRole('complementary', { name: 'Document viewer' }))
+}
+
+async function closeViewer(page: Page) {
+  await viewer(page).getByRole('button', { name: 'Close document' }).click()
+  await expect(viewer(page)).toBeHidden()
+}
+
+/** The highlighted text on screen, and the page it sits on. */
+async function highlight(page: Page): Promise<{ page: number; text: string }> {
+  const marks = viewer(page).locator('mark[data-citation-highlight]')
+  await expect(marks.first()).toBeVisible({ timeout: 15_000 })
+  const first = marks.first()
+  const onPage = Number(await first.evaluate((mark) => mark.closest('[data-page-number]')?.getAttribute('data-page-number')))
+  const text = (await marks.allTextContents()).join(' ')
+  return { page: onPage, text }
+}
+
+test.describe('citations open in the viewer', () => {
+  test('a citation opens its page with the quote highlighted, in both themes, and the toolbar works', async ({ page }) => {
+    await startSession(page)
+    const { policyId } = await readyPolicy(page.request, 3)
+    const { id, citations } = await askAll(page.request, policyId, ['Is cosmetic treatment covered?', 'Is maternity covered?'])
+    expect(citations.length).toBeGreaterThanOrEqual(2)
+    await page.goto(`/ask/${id}`)
+    const cards = page.getByRole('button', { name: /^Open citation/ })
+    await expect(cards).toHaveCount(citations.length)
+
+    await cards.first().click()
+    const panel = viewer(page)
+    await expect(panel).toBeVisible()
+    const [first, second] = citations as [Citation, Citation]
+    const shown = await highlight(page)
+    expect(shown.page).toBe(first.page)
+    expect(normal(first.quote)).toContain(normal(shown.text))
+    expect(normal(shown.text).length).toBeGreaterThan(normal(first.quote).length * 0.8)
+    await expect(panel.getByText(new RegExp(`^Page ${first.page} of \\d+$`))).toBeVisible()
+    await axe(page)
+
+    // Next and previous citation move between the answer's citations.
+    await panel.getByRole('button', { name: 'Next citation' }).click()
+    await expect.poll(async () => (await highlight(page)).page).toBe(second.page)
+    expect(normal(second.quote)).toContain(normal((await highlight(page)).text))
+    await panel.getByRole('button', { name: 'Previous citation' }).click()
+    await expect.poll(async () => (await highlight(page)).page).toBe(first.page)
+
+    // Zoom changes the page size; search finds text in the document.
+    const pageBox = panel.locator(`[data-page-number="${first.page}"]`)
+    const before = (await pageBox.boundingBox())?.width ?? 0
+    await panel.getByRole('button', { name: 'Zoom in' }).click()
+    await expect.poll(async () => (await pageBox.boundingBox())?.width ?? 0).toBeGreaterThan(before)
+    await panel.getByRole('button', { name: 'Zoom out' }).click()
+    await expect.poll(async () => Math.round((await pageBox.boundingBox())?.width ?? 0)).toBe(Math.round(before))
+
+    await panel.getByRole('searchbox', { name: 'Search in document' }).fill('ambulance')
+    await panel.getByRole('searchbox', { name: 'Search in document' }).press('Enter')
+    await expect(panel.locator('mark[data-search-highlight]').first()).toBeVisible()
+    await expect(panel.getByText(/^\d+ of \d+ matches$/)).toBeVisible()
+
+    // Open the original: a fresh signed link to the stored PDF, in a new tab.
+    const popup = page.waitForEvent('popup')
+    await panel.getByRole('button', { name: 'Open original' }).click()
+    const tab = await popup
+    await expect.poll(() => tab.url()).toMatch(/\/_sim\/storage\/documents\//)
+    await tab.close()
+
+    // Escape closes the viewer and gives focus back to the citation.
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+    await expect(cards.first()).toBeFocused()
+
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
+    await cards.nth(1).click()
+    await expect.poll(async () => (await highlight(page)).page).toBe(second.page)
+    await axe(page)
+    await closeViewer(page)
+  })
+
+  test('the synthetic set: at least 95% of citations open on the right page with the quote highlighted', async ({ page }, info) => {
+    test.skip(info.project.name === 'mobile', 'measured once, on desktop; the mobile sheet uses the same viewer')
+    test.setTimeout(240_000)
+    await startSession(page)
+    let opened = 0
+    let right = 0
+    const misses: string[] = []
+    for (const seed of [3, 11]) {
+      // oxlint-disable-next-line no-await-in-loop -- one policy at a time keeps the run predictable
+      const { policyId } = await readyPolicy(page.request, seed)
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      const { id, citations } = await askAll(page.request, policyId, SYNTHETIC_QUESTIONS)
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await page.goto(`/ask/${id}`)
+      const cards = page.getByRole('button', { name: /^Open citation/ })
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await expect(cards).toHaveCount(citations.length)
+      for (const [index, citation] of citations.entries()) {
+        opened += 1
+        // oxlint-disable-next-line no-await-in-loop -- each citation is opened and checked in turn
+        await cards.nth(index).click()
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        const shown = await highlight(page).catch(() => ({ page: 0, text: '' }))
+        const quote = normal(citation.quote)
+        const text = normal(shown.text)
+        if (shown.page === citation.page && text.length > 0 && quote.includes(text) && text.length >= quote.length * 0.8) right += 1
+        else misses.push(`${citation.page} → ${shown.page}: ${quote.slice(0, 50)}`)
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await closeViewer(page)
+      }
+    }
+    expect(opened).toBeGreaterThanOrEqual(40)
+    expect(right / opened, misses.join('\n')).toBeGreaterThanOrEqual(0.95)
+  })
+})
+
+test('the viewer is not in the initial bundle: it loads only when a citation is opened', async ({ page }) => {
+  const scripts: string[] = []
+  page.on('request', (req) => {
+    if (req.resourceType() === 'script' || VIEWER_CHUNK.test(req.url())) scripts.push(req.url())
+  })
+  await startSession(page)
+  const { policyId } = await readyPolicy(page.request, 3)
+  const { id } = await askAll(page.request, policyId, ['Is cosmetic treatment covered?'])
+  await page.goto(`/ask/${id}`)
+  const card = page.getByRole('button', { name: /^Open citation/ }).first()
+  await expect(card).toBeVisible()
+  expect(scripts.filter((url) => VIEWER_CHUNK.test(url))).toEqual([])
+
+  const chunk = page.waitForRequest((req) => VIEWER_CHUNK.test(req.url()))
+  await card.click()
+  await chunk
+  await highlight(page)
+})
+
+test("another user's document URL is refused", async ({ page, browser }) => {
+  await startSession(page)
+  const { policyId, documentId } = await readyPolicy(page.request, 3)
+  const mine = await page.request.get(`/api/v1/documents/${documentId}/file`)
+  expect(mine.status()).toBe(200)
+
+  const other = await browser.newContext()
+  try {
+    const theirs = await other.newPage()
+    await startSession(theirs)
+    const refused = await theirs.request.get(`/api/v1/documents/${documentId}/file`)
+    expect(refused.status()).toBe(404)
+    // The conversation that cites it is not theirs either.
+    const { id } = await askAll(page.request, policyId, ['Is cosmetic treatment covered?'])
+    await theirs.goto(`/ask/${id}`)
+    await expect(theirs.getByRole('button', { name: /^Open citation/ })).toHaveCount(0)
+  } finally {
+    await other.close()
+  }
+})
+
+test('the viewer shows loading, then an error with a Retry that works', async ({ page }) => {
+  await startSession(page)
+  const { policyId } = await readyPolicy(page.request, 3)
+  const { id } = await askAll(page.request, policyId, ['Is cosmetic treatment covered?'])
+
+  let failing = true
+  const gate: { open?: () => void } = {}
+  const held = new Promise<void>((resolve) => {
+    gate.open = resolve
+  })
+  await page.route('**/api/v1/documents/*/file', async (route) => {
+    await held
+    if (failing) await route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'Something went wrong.' } } })
+    else await route.continue()
+  })
+  await page.goto(`/ask/${id}`)
+  await page.getByRole('button', { name: /^Open citation/ }).first().click()
+  const panel = viewer(page)
+  await expect(panel.getByRole('status', { name: 'Loading document' })).toBeVisible()
+  await axe(page)
+  gate.open?.()
+
+  await expect(panel.getByRole('alert')).toContainText(/couldn.t open this document/i, { timeout: 20_000 })
+  await axe(page)
+  failing = false
+  const retried = page.waitForResponse((res) => res.url().includes('/file') && res.status() === 200)
+  await panel.getByRole('button', { name: 'Retry' }).click()
+  await retried
+  await highlight(page)
+})
