@@ -21,6 +21,7 @@ from policylens.api.schemas import (
     PolicyNameIn,
     PolicyOut,
     PolicyPageOut,
+    PolicySummaryOut,
     QueryAccepted,
     QueryRequest,
     RunStatus,
@@ -34,6 +35,7 @@ from policylens.domain.models import AnonymousSession, SessionSummary
 from policylens.services.policies import CURSOR_MAX, PAGE_DEFAULT, PAGE_MAX, PolicyService, parse_policy_id
 from policylens.services.query import QueryService
 from policylens.services.sessions import SessionService
+from policylens.services.summary import SummaryService
 from policylens.services.uploads import RetryService, UploadService, parse_document_id
 
 
@@ -124,6 +126,7 @@ def build_router(
     retries: RetryService,
     queries: QueryService,
     policies: PolicyService,
+    summaries: SummaryService,
     trust_proxy: bool = False,
 ) -> APIRouter:
     guard = session_guard(sessions)
@@ -173,6 +176,13 @@ def build_router(
 
     # Upload routes first: the cross-session test calls routes in order, and DELETE /policies/{id} last.
     _add_upload_routes(private, uploads, retries, guard.current, ip)
+
+    # The summary card (1.13): registered before DELETE /policies/{id} for the same reason.
+    @private.get("/policies/{policy_id}/summary", response_model=PolicySummaryOut)
+    async def get_summary(policy_id: str, session: CurrentSession) -> PolicySummaryOut:
+        found = await summaries.summary(session, parse_policy_id(policy_id))
+        return PolicySummaryOut.model_validate(found.model_dump())
+
     _add_policy_routes(private, policies, guard.current)
 
     router = APIRouter()

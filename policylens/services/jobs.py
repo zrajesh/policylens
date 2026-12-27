@@ -17,9 +17,10 @@ from pydantic import BaseModel
 
 from policylens.domain.errors import IngestionFailed, InvalidInput
 from policylens.domain.models import AnswerRef, DocumentRef, IndexResult
-from policylens.domain.ports import ConversationStore, DocumentIndexStore, ObjectStorage
+from policylens.domain.ports import ConversationStore, DocumentIndexStore, ObjectStorage, PolicyFieldStore
 from policylens.services.ingestion import INDEX_FAILED, PARSE_FAILED, Ingestor, failure
 from policylens.services.rag import RagService
+from policylens.services.summary import stored, summarize
 
 log = logging.getLogger("policylens.jobs")
 
@@ -68,12 +69,14 @@ class JobRunner:
         documents: DocumentIndexStore,
         conversations: ConversationStore,
         storage: ObjectStorage,
+        summaries: PolicyFieldStore,
     ) -> None:
         self._rag = rag
         self._ingestor = ingestor
         self._documents = documents
         self._conversations = conversations
         self._storage = storage
+        self._summaries = summaries
 
     async def index(self, data: Mapping[str, Any]) -> IndexResult:
         """Run the ingestion pipeline for one document, keeping its status (scanning, parsing, indexing,
@@ -108,6 +111,9 @@ class JobRunner:
                 log.warning("stored file does not match its checked hash", extra={"document_id": str(document_id)})
                 raise failure(PARSE_FAILED)
             result = await self._ingestor.ingest(content, ref, version=target.version, progress=progress)
+            # The summary card is read from the same structure, and stored before the document is ready.
+            fields = stored(summarize(result.structure), document_id)
+            await self._summaries.replace(user_id, target.policy_id, document_id, target.version, fields)
         except IngestionFailed as exc:
             await self._documents.set_status(user_id, document_id, FAILED, exc.message, reason=exc.reason)
             raise

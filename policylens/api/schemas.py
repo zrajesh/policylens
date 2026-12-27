@@ -104,3 +104,29 @@ class PolicyPageOut(BaseModel):
     items: list[PolicyOut]
     # Pass back as ?cursor= for the next page; null on the last page.
     next_cursor: str | None
+
+
+class SummaryCitationOut(BaseModel):
+    document_id: uuid.UUID | None
+    page: int
+    section: str | None
+    clause_id: str | None
+    quote: str
+
+
+class SummaryFieldOut(BaseModel):
+    key: str
+    label: str
+    # A number (rupees, percent, days or months, as `unit` says), a text, or a list of texts.
+    value: int | str | list[str] | None
+    unit: str | None
+    confidence: float
+    needs_review: bool
+    citation: SummaryCitationOut | None
+
+
+class PolicySummaryOut(BaseModel):
+    policy_id: uuid.UUID
+    confidence_threshold: float
+    # Card order; empty until the policy's document has been read.
+    fields: list[SummaryFieldOut]

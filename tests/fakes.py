@@ -26,6 +26,7 @@ from policylens.domain.models import (
     RunState,
     ScanResult,
     StoredQuestion,
+    SummaryField,
 )
 from policylens.domain.policy import RetryPolicy
 
@@ -486,3 +487,19 @@ class FakeCache:
 
     async def forget(self, session_ids: Sequence[uuid.UUID]) -> None:
         self.forgotten.extend(session_ids)
+
+
+class FakePolicyFields:
+    """Summary fields in memory, by (owner, policy)."""
+
+    def __init__(self) -> None:
+        self.saved: dict[tuple[uuid.UUID, uuid.UUID], list[SummaryField]] = {}
+
+    async def replace(
+        self, user_id: uuid.UUID, policy_id: uuid.UUID, document_id: uuid.UUID, version: int, fields: list[SummaryField]
+    ) -> bool:
+        self.saved[(user_id, policy_id)] = list(fields)
+        return True
+
+    async def current(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> list[SummaryField] | None:
+        return self.saved.get((user_id, policy_id))

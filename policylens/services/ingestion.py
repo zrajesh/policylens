@@ -9,14 +9,13 @@ import hashlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
-
-from pydantic import BaseModel
 
 from policylens.domain.errors import IngestionFailed, ServiceError
 from policylens.domain.models import DocumentRef
 from policylens.domain.ports import Embedder, MalwareScanner, Parser, VectorStore
-from policylens.services.structure import Chunk, structure
+from policylens.services.structure import Chunk, Structure, structure
 
 log = logging.getLogger("policylens.ingestion")
 
@@ -47,9 +46,13 @@ def chunk_point_id(document_id: uuid.UUID, position: int) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"document:{document_id}:chunk:{position}"))
 
 
-class Ingested(BaseModel):
+@dataclass(frozen=True)
+class Ingested:
+    """What a reading produced. Stays in the worker: jobs return only the chunk count."""
+
     chunks: int
     pages: int
+    structure: Structure
 
 
 def payload(chunk: Chunk, ref: DocumentRef, version: int) -> dict[str, Any]:
@@ -103,7 +106,8 @@ class Ingestor:
             # A file the parser can't open is unreadable; a parser that is down may work next time.
             reason = UNREADABLE if exc.code == "bad_request" else PARSE_FAILED
             raise failure(reason) from None
-        chunks = structure(parsed.pages, ref.source).chunks
+        structured = structure(parsed.pages, ref.source)
+        chunks = structured.chunks
         if not chunks:
             raise failure(UNREADABLE)
 
@@ -127,7 +131,7 @@ class Ingestor:
             )
             await self.forget(ref)
             raise failure(INDEX_FAILED) from None
-        return Ingested(chunks=len(chunks), pages=len(parsed.pages))
+        return Ingested(chunks=len(chunks), pages=len(parsed.pages), structure=structured)
 
     async def forget(self, ref: DocumentRef) -> None:
         """Best effort: drop the document's chunks (a failed or deleted document keeps none)."""

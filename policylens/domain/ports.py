@@ -27,6 +27,7 @@ from policylens.domain.models import (
     ScanResult,
     StoredFile,
     StoredQuestion,
+    SummaryField,
 )
 from policylens.domain.policy import RetryPolicy
 
@@ -154,6 +155,23 @@ class DocumentRetries(Protocol):
 
     async def restore_failure(self, user_id: uuid.UUID, ticket: RetryTicket) -> None:
         """Undo reopen_failed when the retry could not be queued."""
+        ...
+
+
+class PolicyFieldStore(Protocol):
+    """Summary-card fields of a policy (1.13), read and written through its owner."""
+
+    async def replace(
+        self, user_id: uuid.UUID, policy_id: uuid.UUID, document_id: uuid.UUID, version: int, fields: list[SummaryField]
+    ) -> bool:
+        """Store the fields read from one document as the policy's summary for `version`, replacing any
+        earlier ones, and make that version the policy's active one. False if the policy is gone or
+        someone else's."""
+        ...
+
+    async def current(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> list[SummaryField] | None:
+        """The active version's fields in card order ([] before any were read); None if the policy is
+        not the user's."""
         ...
 
 

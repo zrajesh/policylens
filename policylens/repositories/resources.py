@@ -4,6 +4,7 @@ Every getter takes the caller's user id and returns None for a row that belongs 
 same as for a row that does not exist, so no endpoint can tell the two apart.
 """
 
+import json
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
@@ -11,7 +12,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, delete, exists, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from policylens.db.tables import AuditLog, Conversation, Document, Message, Policy, User
+from policylens.db.tables import AuditLog, Conversation, Document, Message, Policy, PolicyField, User
 from policylens.domain.errors import (
     DUPLICATE_MESSAGE,
     LINK_EXPIRED_MESSAGE,
@@ -37,7 +38,10 @@ from policylens.domain.models import (
     RetryTicket,
     StoredFile,
     StoredQuestion,
+    SummaryCitation,
+    SummaryField,
 )
+from policylens.domain.summary_fields import CONFIDENCE_THRESHOLD, FIELD_KEYS, LABELS
 
 # A failed ingestion does not hold a policy slot, and its file may be uploaded again.
 FAILED = "failed"
@@ -492,6 +496,110 @@ class SqlDocumentUploads:
                         AuditLog.resource_id == str(document_id),
                     )
                 )
+
+
+def _field_value(raw: str | None) -> int | str | list[str] | None:
+    if raw is None:
+        return None
+    value = json.loads(raw)
+    return value if isinstance(value, int | str | list) else None
+
+
+class SqlPolicyFields:
+    """Summary-card fields (1.13). The table has no owner column: every query goes through the policy's
+    owner, so another user's policy reads as not found."""
+
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+        self._sessions = sessions
+
+    async def replace(
+        self, user_id: uuid.UUID, policy_id: uuid.UUID, document_id: uuid.UUID, version: int, fields: list[SummaryField]
+    ) -> bool:
+        async with self._sessions.begin() as s:
+            owned = await s.scalar(
+                select(Policy.id).where(Policy.id == policy_id, Policy.user_id == user_id).with_for_update()
+            )
+            if owned is None:
+                return False
+            await s.execute(
+                delete(PolicyField).where(PolicyField.policy_id == policy_id, PolicyField.version == version)
+            )
+            if fields:
+                await s.execute(
+                    insert(PolicyField),
+                    [
+                        {
+                            "policy_id": policy_id,
+                            "version": version,
+                            "key": f.key,
+                            "value": None if f.value is None else json.dumps(f.value),
+                            "unit": f.unit,
+                            "source_document_id": document_id if f.citation else None,
+                            "page": f.citation.page if f.citation else None,
+                            "section": f.citation.section if f.citation else None,
+                            "clause_id": f.citation.clause_id if f.citation else None,
+                            "quote": f.citation.quote if f.citation else None,
+                            "confidence": f.confidence,
+                        }
+                        for f in fields
+                    ],
+                )
+            named = {f.key: f for f in fields if isinstance(f.value, str) and not f.needs_review}
+            values: dict[str, Any] = {"active_version": version}
+            if "insurer" in named:
+                values["insurer"] = named["insurer"].value
+            if "plan_name" in named:
+                values["plan_name"] = named["plan_name"].value
+            await s.execute(update(Policy).where(Policy.id == policy_id, Policy.user_id == user_id).values(**values))
+            return True
+
+    async def current(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> list[SummaryField] | None:
+        async with self._sessions() as s:
+            policy = (
+                await s.execute(select(Policy.active_version).where(Policy.id == policy_id, Policy.user_id == user_id))
+            ).one_or_none()
+            if policy is None:
+                return None
+            if policy.active_version is None:
+                return []
+            rows = (
+                await s.execute(
+                    select(PolicyField).where(
+                        PolicyField.policy_id == policy_id, PolicyField.version == policy.active_version
+                    )
+                )
+            ).scalars()
+            found = {row.key: row for row in rows}
+        fields: list[SummaryField] = []
+        for key in FIELD_KEYS:
+            row = found.get(key)
+            if row is None:
+                continue
+            value = _field_value(row.value)
+            confidence = float(row.confidence or 0.0)
+            citation = (
+                None
+                if row.page is None or row.quote is None
+                else SummaryCitation(
+                    document_id=row.source_document_id,
+                    page=row.page,
+                    section=row.section,
+                    clause_id=row.clause_id,
+                    quote=row.quote,
+                )
+            )
+            fields.append(
+                SummaryField(
+                    key=key,
+                    label=LABELS[key],
+                    value=value,
+                    unit=row.unit,
+                    confidence=confidence,
+                    needs_review=value is None or confidence < CONFIDENCE_THRESHOLD,
+                    citation=citation,
+                )
+            )
+        return fields
 
 
 class SqlDocumentRetries:

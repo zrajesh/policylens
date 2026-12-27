@@ -26,6 +26,7 @@ from tests.fakes import (
     FakeEmbedder,
     FakeLLM,
     FakeParser,
+    FakePolicyFields,
     FakeScanner,
     FakeStorage,
     FakeStore,
@@ -54,7 +55,8 @@ def runner(
     ingestor = Ingestor(
         FakeScanner(), parser or FakeParser([CLAUSE] if pages is None else pages), FakeEmbedder(), store
     )
-    return JobRunner(rag, ingestor, documents, conversations, EveryFileStorage()), documents, conversations, store
+    jobs = JobRunner(rag, ingestor, documents, conversations, EveryFileStorage(), FakePolicyFields())
+    return jobs, documents, conversations, store
 
 
 def event(target: Any) -> dict[str, str]:

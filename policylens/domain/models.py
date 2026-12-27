@@ -241,3 +241,29 @@ class RetryTicket(BaseModel):
     # What it failed with, put back if the retry can't be queued.
     error: str | None
     reason: str | None
+
+
+class SummaryCitation(BaseModel):
+    document_id: uuid.UUID | None
+    page: int
+    section: str | None
+    clause_id: str | None
+    quote: str
+
+
+class SummaryField(BaseModel):
+    """One field of a policy's summary card (1.13). `value` is a number, text or a list of texts."""
+
+    key: str
+    label: str
+    value: int | str | list[str] | None
+    unit: str | None
+    confidence: float
+    needs_review: bool
+    citation: SummaryCitation | None
+
+
+class PolicySummary(BaseModel):
+    policy_id: uuid.UUID
+    confidence_threshold: float
+    fields: list[SummaryField]

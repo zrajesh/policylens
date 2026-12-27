@@ -300,6 +300,9 @@ class PolicyField(Base):
     source_document_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
     page: Mapped[int | None] = mapped_column(Integer)
     clause_id: Mapped[str | None] = mapped_column(Text)
+    # Where the value was read (1.13): the section and the sentence quoted from the page.
+    section: Mapped[str | None] = mapped_column(Text)
+    quote: Mapped[str | None] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()

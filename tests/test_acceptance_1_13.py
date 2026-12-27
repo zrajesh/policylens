@@ -13,9 +13,9 @@ import uuid
 from typing import Any
 
 import pytest
-from policylens.services.summary import CONFIDENCE_THRESHOLD, FIELD_KEYS, summarize
 
 from policylens.services.structure import structure
+from policylens.services.summary import CONFIDENCE_THRESHOLD, FIELD_KEYS, summarize
 from tests.policy_document import PolicyDocument, synthetic_policy
 from tests.summary_eval_set import FIELDS, Case, build_case, evaluation_set
 from tests.visitors import API, OpenSite, Visitor
@@ -145,7 +145,7 @@ def test_a_field_stated_two_different_ways_is_marked_needs_review() -> None:
         "Section 2: Schedule of Benefits\n2.1 Co-payment. A co-payment of 10% applies to every claim.\n"
         "2.2 Co-payment for seniors. A co-payment of 20% applies to every claim."
     ]
-    fields = {f.key: f for f in summarize(structure(pages, "w.pdf").chunks)}
+    fields = {f.key: f for f in summarize(structure(pages, "w.pdf"))}
     co_pay = fields["co_pay"]
     assert co_pay.value in (10, 20)
     assert co_pay.confidence < CONFIDENCE_THRESHOLD and co_pay.needs_review
@@ -153,7 +153,7 @@ def test_a_field_stated_two_different_ways_is_marked_needs_review() -> None:
 
 def test_a_clearly_stated_field_is_not_marked_needs_review() -> None:
     pages = ["Section 2: Schedule of Benefits\n2.1 Co-payment. A co-payment of 20% applies to every claim."]
-    co_pay = next(f for f in summarize(structure(pages, "w.pdf").chunks) if f.key == "co_pay")
+    co_pay = next(f for f in summarize(structure(pages, "w.pdf")) if f.key == "co_pay")
     assert co_pay.value == 20 and co_pay.confidence >= CONFIDENCE_THRESHOLD and not co_pay.needs_review
 
 
@@ -164,7 +164,7 @@ def accuracy(cases: list[Case]) -> tuple[float, list[tuple[int, str, object, obj
     misses: list[tuple[int, str, object, object]] = []
     total = 0
     for index, case in enumerate(cases):
-        got = {f.key: f.value for f in summarize(structure(case.pages, "wording.pdf").chunks)}
+        got = {f.key: f.value for f in summarize(structure(case.pages, "wording.pdf"))}
         for key in FIELDS:
             total += 1
             if not matches(key, got.get(key), case.truth[key]):

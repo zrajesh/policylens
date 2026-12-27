@@ -27,6 +27,7 @@ from policylens.repositories.resources import (
     SqlDocumentRepository,
     SqlDocumentRetries,
     SqlDocumentUploads,
+    SqlPolicyFields,
     SqlPolicyLibrary,
 )
 from policylens.repositories.sessions import SqlSessionStore
@@ -39,6 +40,7 @@ from policylens.services.policies import PolicyService
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService
 from policylens.services.sessions import SessionService
+from policylens.services.summary import SummaryService
 from policylens.services.uploads import DOCUMENT_UPLOADED, RetryService, UploadService
 from policylens.workflows import build_functions, build_inngest_client
 
@@ -61,6 +63,7 @@ def build_job_runner(
         SqlDocumentRepository(db),
         SqlConversationRepository(db),
         storage,
+        SqlPolicyFields(db),
     )
 
 
@@ -105,6 +108,7 @@ def create_app(settings: Settings) -> FastAPI:
     )
     retries = RetryService(SqlDocumentRetries(db), queue, limits, settings.session_policy_limit)
     queries = QueryService(queue, limits, conversations)
+    summaries = SummaryService(SqlPolicyFields(db))
     policies = PolicyService(SqlPolicyLibrary(db), storage, vectors, settings.session_policy_limit)
 
     @asynccontextmanager
@@ -128,7 +132,8 @@ def create_app(settings: Settings) -> FastAPI:
     }
     health = partial(check_health, settings.service_name, probes)
     app.include_router(
-        build_router(health, sessions, uploads, retries, queries, policies, settings.trust_proxy), prefix="/api/v1"
+        build_router(health, sessions, uploads, retries, queries, policies, summaries, settings.trust_proxy),
+        prefix="/api/v1",
     )
     if isinstance(storage, SimulatedStorage):
         # Stands in for R2 locally; the API itself never receives a file (1.9).
