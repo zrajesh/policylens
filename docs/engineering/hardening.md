@@ -55,3 +55,13 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - 1.14 (evaluation 1, minor): on a phone the policy tab row scrolls sideways with no hint that "Documents" is off screen; add an edge fade or wrap.
 - 1.14 (evaluation 1, minor): sub-limits lose their basis ("per eye"): the extractor keeps only name and amount.
 - 1.14 (evaluation 1, minor): destructure to the leaf in `headsUps()` (fields.ts) and `usePolicyMutations.ts` (mutation.isPending/error/reset).
+- 1.16 (evaluation 1, minor): deleting a policy removes a cross-policy conversation's questions that drew on it, but its title (the first question) stays; rebuild or clear the title.
+- 1.19 (evaluation 1, minor): an emergency answer in the old /ask UI still shows 'Sources: No matching clauses. Based on 0 passages'.
+- 1.14 (evaluation 2, minor): header facts have only screen-reader labels; a sighted user sees "Not found · Needs review" without the field name. Show a visible label.
+- 1.14 (evaluation 2, minor): the Home card shows a needs-review sum insured as a plain value; mark it as on the detail tile.
+- 1.14 (evaluation 2, minor): the heads-up strip says "Nothing needs your attention" when the policy period needs review or is missing; say the renewal date couldn't be confirmed.
+- 1.14 (evaluation 2, minor): a Home card whose summary failed still shows "Ready"; show a neutral status.
+- 1.14 (evaluation 2, minor): the heads-up strip hides one policy's summary error when another has a heads-up, and has no refetching bar.
+- 1.14 (evaluation 2, minor): waiting periods count from the current policy period's start; for a renewed policy count from the start of continuous cover.
+- 1.14 (evaluation 2, minor): destructuring: `field.key` repeated in TileGrid.tsx, `period.start` in `waitingEnds()`.
+- Build: acceptance tests committed before their code were pushed with an unrelated commit (8d057e1), making CI red on it; push acceptance-test commits only together with their code.
