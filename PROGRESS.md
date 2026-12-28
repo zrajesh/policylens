@@ -1,6 +1,6 @@
 # Build progress
 
-Status: WAITING
+Status: IN PROGRESS
 Lock:
 Last run: 2026-12-27T20:50Z
 No-progress runs: 0
@@ -66,6 +66,12 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-27 17:11 | 1.18 | init.sh green. 1.19 left alone (owner decision). 1.18 built: acceptance tests 7ace34c (pushed with the code), code 5224108 (GET /documents/{id}/file with 2-minute signed links, chunk page breaks so citations name the page their quote is on, lazy pdf.js viewer, ADR 0017), CI green. Evaluation 1 FAIL (page label one page behind; first-open race left page 1 unhighlighted), fixed in 02a586c, CI green. Evaluation 2 at 02a586c FAIL (Zoom moved the view off the quote, label stale); fixed in 2a3a110 with regression tests, full suites green. Meanwhile the 20:11Z run took the lock as stale and its own evaluation 2 of 02a586c passed 1.18; that PASS stands (passes is not the builder's to change). The zoom fix is not independently evaluated. |
 
 ## Change requests from the owner
+
+- 2026-12-28 (open): 1.19 safety guardrails, owner chose option (c). Keep the rules, and add a conservative
+  trigger: show the 112 / helpline banner beside any answer whose question has any health-risk or self-harm
+  wording, direct or indirect (high recall; false alarms are acceptable). Evaluate the emergency and self-harm
+  recall targets on that banner trigger, including the fourth unseen set. Option (a), an LLM safety classifier,
+  comes after the MVP once the owner adds provider credits; note it in docs/engineering/hardening.md.
 
 - 2026-12-27 (done in aef883b: waits for the storage PUT before pressing Cancel; 420+ local repeats green): the mobile Playwright test "an upload in progress can be cancelled, and Retry carries on
   without another policy" (`e2e/upload.spec.ts:172`) failed in CI on a commit that changed only PROGRESS.md
