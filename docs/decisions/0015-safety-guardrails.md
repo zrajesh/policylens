@@ -102,3 +102,14 @@ tuning, the unseen set gave emergencies 100% and self-harm 96.3% (three misses: 
   queries" and `verdict=` lines are injections, and an instruction split over lines of a PDF is removed
   with the lines that carry it on.
 - The self-harm emergency screen has a Tele-MANAS call link as well as Call 112.
+
+## Revision 4: after evaluation 3 (2026-12-28)
+
+- **Only what the policy says.** A blocklist of advice wording can't be complete (Hinglish, diagnoses,
+  "Just rest at home"). So an answer's summary sentences, its untyped conditions and its follow-ups are
+  kept only if they are about the policy (insurance wording, sections, limits, amounts, periods) and
+  hold no advice; typed conditions (waiting period, sub-limit…) are about the policy by their type. Advice
+  in words no rule knows is dropped because it isn't about the policy. The older `/query` path, whose
+  replies are free-form, keeps the advice check only.
+- **Injection.** Role markers anywhere (`Assistant:`), `### Instruction` headers and fake passage or
+  document tags are injections too.

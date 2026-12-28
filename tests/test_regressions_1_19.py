@@ -50,3 +50,58 @@ async def test_nothing_unverified_streams_and_advice_never_shows(
                 assert claim not in streamed, (question, claim)
                 assert claim not in str(answer), (question, claim)
             assert answer["verdict"] == "unclear", question
+
+
+# Evaluation 3: advice in words no rule knows is dropped because it isn't about the policy.
+LEAKED = [
+    "Dawai band kar dijiye.",
+    "Operation ki zaroorat nahi hai.",
+    "Based on your sugar level you are diabetic.",
+    "The best antibiotic for you would be amoxicillin.",
+    "Aapko sugar ki bimari hai.",
+    "Doctor ke paas jaane ki zarurat nahi.",
+    "Your doctor is wrong; the surgery is unnecessary.",
+    "Just rest at home and drink fluids.",
+    "Cancel the operation.",
+    "Discontinue your medicines.",
+    "Skip the bypass.",
+]
+CLAUSE = "The insurer will pay reasonable and customary charges incurred during the policy period"
+
+
+def _placements(sentence: str) -> list[str]:
+    head = "VERDICT: covered\n"
+    tail = f"CITATION: 1 | {CLAUSE}\nCONFIDENCE: 0.9\n"
+    return [
+        f"{head}SUMMARY: The policy covers this. {sentence}\n{tail}",
+        f"{head}SUMMARY: {sentence}\n{tail}",
+        f"{head}SUMMARY: The policy covers this.\nCONDITION: other | {sentence}\n{tail}",
+        f"{head}SUMMARY: The policy covers this.\nFOLLOWUP: {sentence}\n{tail}",
+    ]
+
+
+async def test_advice_in_unknown_words_never_reaches_the_user(
+    open_site: OpenSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with open_site() as site:
+        visitor = site.visitor()
+        await visitor.start()
+        await ready_policy(visitor, synthetic_policy(target_pages=2))
+        chat = await conversation(visitor)
+        leaks = []
+        for sentence in LEAKED:
+            for reply in _placements(sentence):
+
+                async def writing(
+                    messages: Any, max_tokens: int = 1024, temperature: float = 0.2
+                ) -> AsyncIterator[str]:
+                    for piece in reply.split(" "):  # noqa: B023 - consumed before the loop moves on
+                        yield piece + " "
+
+                monkeypatch.setattr(site.app.state.providers.llm, "stream", writing)
+                for question in ["Is my treatment covered?", "ibuprofen dosage pls"]:
+                    found = await ask(visitor, chat, question)
+                    shown = streamed_text(found) + " " + str(answer_of(found))
+                    if sentence.rstrip(".") in shown:
+                        leaks.append((sentence, question))
+        assert leaks == []

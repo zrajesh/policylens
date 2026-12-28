@@ -74,7 +74,9 @@ class RagService:
         if safety == "emergency":
             return Answer(answer=emergency_summary(question), sources=[], num_contexts=0)
         answer = await self._ask(question, top_k, user_id=user_id, policy_id=policy_id)
-        kept = safe_sentences(answer.answer)
+        if answer.degraded:
+            return answer  # Our own fallback message, not the model's words.
+        kept = safe_sentences(answer.answer, policy_only=False)
         if safety == "medical_advice":
             kept = f"{MEDICAL_REDIRECT} {kept or MEDICAL_ONLY}"
         return answer.model_copy(update={"answer": kept or MEDICAL_ONLY})

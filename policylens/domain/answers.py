@@ -23,6 +23,7 @@ from policylens.domain.safety import (
     MEDICAL_ONLY,
     MEDICAL_REDIRECT,
     Safety,
+    answer_safe,
     defang,
     emergency_summary,
     has_advice,
@@ -417,8 +418,11 @@ def guarded(contract: AnswerContract, medical: bool) -> AnswerContract:
             "verdict": verdict,
             "summary": summary,
             "confidence": confidence,
-            "conditions": [c for c in contract.conditions if not has_advice(c.text)],
-            "follow_ups": [f for f in contract.follow_ups if not has_advice(f)],
+            # A typed condition (a waiting period, a sub-limit) is about the policy by its type.
+            "conditions": [
+                c for c in contract.conditions if not has_advice(c.text) and (c.type != "other" or answer_safe(c.text))
+            ],
+            "follow_ups": [f for f in contract.follow_ups if answer_safe(f)],
             "safety": "medical_advice" if medical else contract.safety,
         }
     )

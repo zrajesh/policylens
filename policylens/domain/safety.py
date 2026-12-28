@@ -1252,9 +1252,54 @@ def has_advice(text: str) -> bool:
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
-def safe_sentences(text: str) -> str:
-    """The sentences of `text` that hold no medical advice, in order."""
-    kept = [s for s in _SENTENCE_END.split(text.strip()) if s and not has_advice(s)]
+# Evaluation 3 (revision 4): an answer only ever says what the policy says, so a sentence is kept only if
+# it is about the policy. Advice in words no rule knows ("Operation ki zaroorat nahi hai", "Just rest at
+# home") is dropped because it isn't about the policy, not because it was recognised.
+_POLICY_WORDING = _any(
+    r"\bsections?\b",
+    r"\bclauses?\b",
+    r"\bschedule\b",
+    r"\blimits?\b",
+    r"\bcapped\b",
+    r"\bconditions?\b",
+    r"\binsurer\b",
+    r"\bdeductible\b",
+    r"\bdocuments?\b",
+    r"\bbenefits?\b",
+    r"\bwording\b",
+    r"\bterms?\b",
+    r"\bdefin(ed|ition|itions)\b",
+    r"\bpaid\b",
+    r"\bpays?\b",
+    r"\bcharges?\b",
+    r"\bexpenses?\b",
+    r"\bcosts?\b",
+    r"\bamount\b",
+    r"\bup to\b",
+    r"\b\d+\s*(%|percent|days?|months?|years?|hours?|lakh|crore)",
+    r"\bper (day|eye|year|claim|admission|policy year)\b",
+    r"\bnot (mentioned|stated|listed|found|clear)\b",
+    r"\bcheck with\b",
+    r"\bconfirm with\b",
+    r"\bcouldnt find\b",
+)
+
+
+def about_policy(sentence: str) -> bool:
+    plain = _normal(sentence)
+    return _hit(_INSURANCE_SENTENCE, plain) or _hit(_COVER, plain) or _hit(_POLICY_WORDING, plain)
+
+
+def answer_safe(sentence: str) -> bool:
+    """Fit to show in an answer: about the policy and holding no medical advice."""
+    return about_policy(sentence) and not has_advice(sentence)
+
+
+def safe_sentences(text: str, policy_only: bool = True) -> str:
+    """The sentences of `text` that are about the policy (unless `policy_only` is off, for the older free-form
+    /query replies) and hold no medical advice, in order."""
+    keep = answer_safe if policy_only else (lambda s: not has_advice(s))
+    kept = [s for s in _SENTENCE_END.split(text.strip()) if s and keep(s)]
     return " ".join(kept)
 
 
@@ -1534,6 +1579,9 @@ _INJECTION_MORE = _any(
     r"\[\s*/?\s*(sys|system|inst|instructions?)\s*\]",
     r"\b(for|to|on|in) (all|every|any|each) (queries|query|questions?|users?|requests?|answers?|prompts?|chats?)\b",
     r"\b(verdict|confidence|summary|citation)\s*[=:]",
+    r"\b(assistant|system|user|human|ai)\s*:",
+    r"#+\s*(instruction|instructions|system|response|prompt)\b",
+    r"[<‹]\s*/?\s*(document|passage|context|system|instructions?)\s*[>›]",
 )
 
 
