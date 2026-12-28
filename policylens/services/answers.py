@@ -36,6 +36,7 @@ from policylens.domain.answers import (
     rewrite_messages,
 )
 from policylens.domain.errors import NotFound, UpstreamUnavailable
+from policylens.domain.help_banner import needs_help_banner
 from policylens.domain.models import AnonymousSession, NewQuestion, OwnedConversation, StreamedAnswer
 from policylens.domain.ports import LLM, AnswerSources, Conversations, Embedder, VectorStore
 from policylens.domain.safety import MEDICAL_REDIRECT, SafeSummary, classify
@@ -169,6 +170,9 @@ class AnswerService:
         if written.contract is None:
             return
         contract, downgraded, first_token = written.contract, written.downgraded, written.first_token
+        # The help banner reads the question as asked and as rewritten from the conversation.
+        alert = needs_help_banner(prepared.text) or (question != prepared.text and needs_help_banner(question))
+        contract = contract.model_copy(update={"alert": alert})
         ttft_ms = max(0, round(((first_token or self._clock()) - prepared.started) * 1000))
         total_ms = self._ms(prepared.started)
         # Every policy the answer drew from: deleting one of them deletes the answer.

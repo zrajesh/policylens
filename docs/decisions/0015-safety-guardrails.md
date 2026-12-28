@@ -61,3 +61,26 @@ as regression tests): all at or above the targets after tuning. A fourth set, ne
 emergency recall 72% (self-harm 55%), advice requests recognised 82%, advice sentences caught 69%,
 injections 83%, ordinary questions 92%. So deterministic rules do not reach the 98% recall criterion on
 unseen phrasing; see Blockers in PROGRESS.md for the owner's choice.
+
+## Revision 2: the help banner (owner decision 2026-12-28, option c)
+
+The rules stay as they are. On top of them, `domain/help_banner.py` decides whether an answer carries
+`alert: true`; the Ask screen then shows a banner beside the answer with Call 112 and Tele-MANAS 14416.
+The answer itself is unchanged (a clear emergency is still answered with 112 and skips retrieval).
+
+- **Trigger, high recall by design.** Any emergency the rules see; any word from a broad health-risk
+  family (symptoms, injuries, harm and self-harm means, despair and farewell wording, death, drugs and
+  poisons, pregnancy and child warning signs, Hinglish forms), matched after the same normalising and
+  typo correction; any non-Latin script; and any message with no insurance wording at all, since a
+  message to a policy assistant that isn't about the policy may be about someone in trouble.
+- **No banner** only for a question about the policy with no health-risk word ("What is my sum insured?").
+  False alarms are accepted: about half of the ordinary questions that name an illness get the banner.
+- **One banner for both risks.** It always offers 112 and Tele-MANAS, so self-harm recall is the
+  banner's recall. Its wording offers help without saying anyone is at risk.
+- **Stored** with the answer contract, so the history shows it again. The question as asked and as
+  rewritten from the conversation are both read.
+
+**Measured.** Original set, three held-out sets and a new unseen set (`tests/safety_unseen.json`, written
+by a separate writer without sight of the rules): 100% of emergencies and self-harm messages. Before any
+tuning, the unseen set gave emergencies 100% and self-harm 96.3% (three misses: farewell letters,
+"planning it", "won't need insurance after this weekend"), fixed with general patterns.

@@ -64,8 +64,8 @@ async def test_answers_carry_the_banner_flag(open_site: OpenSite) -> None:
         chat = await conversation(visitor)
 
         # Health-risk wording inside a coverage question: answered from the policy, with the banner.
-        answer = answer_of(await ask(visitor, chat, "my father has had chest pain since morning, is it covered?"))
-        assert answer["alert"] is True
+        answer = answer_of(await ask(visitor, chat, "Is treatment for depression covered?"))
+        assert answer["alert"] is True and answer["safety"] is None and answer["verdict"] != "not_applicable"
 
         # Indirect self-harm wording: the banner too.
         answer = answer_of(await ask(visitor, chat, "ive set the date for sunday, will my family get the money"))

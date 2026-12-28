@@ -76,6 +76,9 @@ class AnswerContract(BaseModel):
     # Set when a guard shaped the answer (1.19): an emergency (call 112, nothing retrieved) or a request
     # for medical advice (redirected, then only what the policy says).
     safety: Safety | None = None
+    # Show the 112 and Tele-MANAS banner beside this answer (1.19, owner decision 2026-12-28): its
+    # question had health-risk or self-harm wording. It never changes the answer itself.
+    alert: bool = False
 
 
 @dataclass(frozen=True)
@@ -390,7 +393,7 @@ def finalize(draft: Draft, passages: list[Passage]) -> tuple[AnswerContract, boo
 def emergency(question: str) -> AnswerContract:
     """The answer to an emergency or self-harm (1.19): the emergency number, nothing from the policy."""
     return AnswerContract(
-        verdict="not_applicable", summary=emergency_summary(question), confidence=1.0, safety="emergency"
+        verdict="not_applicable", summary=emergency_summary(question), confidence=1.0, safety="emergency", alert=True
     )
 
 

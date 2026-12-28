@@ -90,3 +90,10 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
 - Ingestion (seen in 1.18 evaluation 2, minor): two uploads processed at once against a brand-new Qdrant collection, one failed with "indexing failed" (UnexpectedResponse), apparently a race creating the collection; it once made the synthetic-set e2e test fail.
 - 1.18 (a second evaluation 2 at 02a586c, by the 17:11Z run, minor): docked layout (1440 px and up): after Retry in the error state focus falls to BODY (the button unmounts); move it to the viewer.
 - 1.18 (same evaluation, minor): on a phone the toolbar wraps to three rows and leaves about 200 px of the 50% sheet for the document; fold search and zoom into a menu on small screens.
+
+## 1.19 Safety guardrails (after the MVP)
+- Option (a), owner decision 2026-12-28: add an LLM safety classifier behind the LLM adapter as an extra
+  trigger for the emergency answer and the help banner (the rules stay as the floor), once the owner adds
+  provider credits. Measure it with the key on a fresh unseen set.
+- The help banner is deliberately conservative and shows on many ordinary questions that name an illness;
+  a classifier could cut those false alarms.

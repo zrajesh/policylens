@@ -17,6 +17,8 @@ export type AnswerContract = {
   disclaimer: string
   // Set when a guard shaped the answer (1.19).
   safety?: 'emergency' | 'medical_advice' | null
+  // Show the 112 and Tele-MANAS banner beside the answer (1.19).
+  alert?: boolean
 }
 
 export type Conversation = { id: string; policy_id: string | null; title: string | null; created_at: string }

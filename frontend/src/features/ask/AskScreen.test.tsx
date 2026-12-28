@@ -462,7 +462,8 @@ describe('the help banner (1.19, owner decision 2026-12-28)', () => {
     const help = within(answer).getByRole('note', { name: 'Get help now' })
     expect(within(help).getByRole('link', { name: 'Call 112' })).toHaveAttribute('href', 'tel:112')
     expect(within(help).getByRole('link', { name: 'Call Tele-MANAS 14416' })).toHaveAttribute('href', 'tel:14416')
-    expect(within(answer).getByText('Covered')).toBeVisible()
+    // The rest of the answer and the composer stay: the banner sits beside the answer, not over it.
+    expect(within(await screen.findByRole('article', { name: 'Answer' })).getByText('Covered')).toBeVisible()
     expect(screen.getByLabelText('Your question')).toBeVisible()
   })
 

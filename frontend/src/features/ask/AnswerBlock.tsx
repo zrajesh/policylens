@@ -5,6 +5,7 @@ import type { AnswerContract } from './api'
 import CitationCard from './CitationCard'
 import { ConversationCitationsContext } from './conversationCitations'
 import Conditions from './Conditions'
+import HelpBanner from './HelpBanner'
 import VerdictBadge from './VerdictBadge'
 
 export const MEDICAL_REDIRECT = "I can't advise on treatment, but here's what your policy says about it."
@@ -71,7 +72,7 @@ function EmergencyAnswer({ summary }: { summary: string }) {
 
 /** Verdict, summary, conditions, citations and follow-ups (UI_DESIGN.md 5.6). */
 export default function AnswerBlock({ answer, documentNames, onFollowUp, busy }: Props) {
-  const { verdict, conditions, citations, follow_ups: followUps, safety = null, summary } = answer
+  const { verdict, conditions, citations, follow_ups: followUps, safety = null, summary, alert = false } = answer
   const viewer = useOptionalDocumentViewer()
   const conversation = useContext(ConversationCitationsContext)
   if (safety === 'emergency') return <EmergencyAnswer summary={summary} />
@@ -92,6 +93,7 @@ export default function AnswerBlock({ answer, documentNames, onFollowUp, busy }:
     <article aria-label="Answer" className="rounded-lg border border-border bg-surface p-4 shadow-elev-1 sm:p-5">
       {verdict === 'not_applicable' && citations.length === 0 ? null : <VerdictBadge verdict={verdict} />}
       <Summary answer={answer} />
+      {alert ? <HelpBanner /> : null}
       <Conditions conditions={conditions} />
       {citations.length > 0 ? (
         <div className="mt-4">

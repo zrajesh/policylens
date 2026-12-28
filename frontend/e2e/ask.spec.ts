@@ -119,11 +119,11 @@ test('an emergency pins the 112 banner and hides the rest until dismissed', asyn
   await expect(page.getByRole('log', { name: 'Conversation' })).toBeVisible()
 })
 
-test('a question with health-risk wording gets the 112 and helpline banner beside its answer', async ({ page }) => {
+test('a question with health-risk wording gets the 112 and helpline banner beside its answer, not over it', async ({ page }) => {
   await openHome(page)
   const id = await readyPolicy(page)
   await page.goto(`/ask?policy=${id}`)
-  await ask(page, 'my father has had chest pain since morning, is it covered?')
+  await ask(page, 'Is treatment for depression covered?')
   const answer = page.getByRole('article', { name: 'Answer' })
   const help = answer.getByRole('note', { name: 'Get help now' })
   await expect(help.getByRole('link', { name: 'Call 112' })).toHaveAttribute('href', 'tel:112')
