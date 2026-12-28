@@ -101,3 +101,5 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
   no help numbers (evaluation 2, minor).
 - Holding the summary until it is verified makes the first word wait for the whole answer with a real
   model; a sentence-level grounding check could let checked sentences stream earlier.
+- In dark theme the follow-up chips under an answer keep a light background with teal text (1.19
+  evaluation 4, minor; predates 1.19).
