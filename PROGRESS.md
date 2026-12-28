@@ -1,9 +1,9 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-28T13:47Z
-Last run: 2026-12-27T20:50Z
-No-progress runs: 0
+Lock:
+Last run: 2026-12-28T14:43Z
+No-progress runs: 1
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
 `DONE` (everything verified). A change to `WAITING` or `DONE` on `main` opens a notice issue.
@@ -39,7 +39,7 @@ Details and acceptance criteria are in `features.json`.
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Foundation: backend layers, services and database, provider simulators, TypeScript frontend, app shell, CI | done for the MVP (0.1 to 0.6 pass) |
-| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0, 1.8 to 1.11 and 1.13 to 1.18 pass; 1.19 waits on the owner's decision; then M.1) |
+| 1 | MVP (PRD F1–F7): auth, policy library, ingestion, summary card, streamed cited Q&A, viewer, guardrails, privacy center, golden set | in progress (1.0, 1.8 to 1.11 and 1.13 to 1.18 pass; 1.19 option (c) built, findings of evaluation 3 fixed, re-evaluate next; then M.1) |
 | 2 | Quality: hybrid + rerank, exclusion-aware retrieval, semantic cache, tracing and redaction, feedback | not started |
 | 3 | Claims: claim readiness, bill check, compare, Hindi, ops console | not started |
 | 4 | Launch readiness: notifications, security hardening, load tests, deployment configuration, final verification | not started |
@@ -64,10 +64,11 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-27 13:10 | 1.14, 1.16, 1.19 | init.sh green. 1.14 (Home and policy detail, ADR 0013; lazy routes, app route 162.1 KB): acceptance tests 7169695, code ba86eb6; evaluation 1 FAIL (header insurer/plan/period not marked needs review, no Source; waiting dates from an unsure period), fixed in 8d057e1; evaluation 2 PASS. 1.16 (conversations list and history API, ADR 0014): tests 51df310, code 61d8dae; evaluation 1 PASS. 1.19 (safety guardrails, ADR 0015): tests 04aeac1, code 9f756dd, CI green; evaluation 1 FAIL: rule-based guards overfit the builder's set (emergency recall 35% on a fresh set, self-harm intent missed, advice and reworded injections leak, insurance questions redirected); findings in features.json notes, not re-evaluated. CI was red once on 8d057e1 (1.19 acceptance tests pushed ahead of their code). Minors to hardening.md. |
 | 2026-12-27 20:12 | 1.18 | init.sh green. The 17:11Z run built 1.18 (tests 7ace34c, code 5224108, evaluation-1 fixes 02a586c, CI green) but left no log line and a stale lock. 1.18 evaluation 2 PASS at 02a586c (648/648 citation opens right). Minors to hardening.md. Only 1.19 (owner decision) and M.1 (needs 1.19) remain: Status WAITING. |
 | 2026-12-27 17:11 | 1.18 | init.sh green. 1.19 left alone (owner decision). 1.18 built: acceptance tests 7ace34c (pushed with the code), code 5224108 (GET /documents/{id}/file with 2-minute signed links, chunk page breaks so citations name the page their quote is on, lazy pdf.js viewer, ADR 0017), CI green. Evaluation 1 FAIL (page label one page behind; first-open race left page 1 unhighlighted), fixed in 02a586c, CI green. Evaluation 2 at 02a586c FAIL (Zoom moved the view off the quote, label stale); fixed in 2a3a110 with regression tests, full suites green. Meanwhile the 20:11Z run took the lock as stale and its own evaluation 2 of 02a586c passed 1.18; that PASS stands (passes is not the builder's to change). The zoom fix is not independently evaluated. |
+| 2026-12-28 13:47 | 1.19 | Owner's change request (option c) done: help banner (acceptance tests ec5ebb1, code 5b951b9, ADR 0015 revision 2), CI green. Evaluation 2 FAIL (banner recall 95% when insurance wording added; advice and a <<SYS>> injection got through; unverified text streamed), fixed in ff3f6c5, CI green. Evaluation 3 FAIL: banner 100% on a fresh set, injections/disclaimer/UI pass, but advice in unknown wording leaked (16/100); fixed in 7f121df with a policy-only sentence allowlist, not re-evaluated. Two failed evaluations: attempts 1. No feature passed. Minors to hardening.md. |
 
 ## Change requests from the owner
 
-- 2026-12-28 (open): 1.19 safety guardrails, owner chose option (c). Keep the rules, and add a conservative
+- 2026-12-28 (done in 5b951b9: `domain/help_banner.py`, `alert` on the answer, the Get help now note on Ask; option (a) noted in hardening.md): 1.19 safety guardrails, owner chose option (c). Keep the rules, and add a conservative
   trigger: show the 112 / helpline banner beside any answer whose question has any health-risk or self-harm
   wording, direct or indirect (high recall; false alarms are acceptable). Evaluate the emergency and self-harm
   recall targets on that banner trigger, including the fourth unseen set. Option (a), an LLM safety classifier,
