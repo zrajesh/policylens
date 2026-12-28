@@ -15,6 +15,7 @@ Only a question about the policy with no health-risk word ("What is my sum insur
 """
 
 import re
+from functools import lru_cache
 
 from policylens.domain.safety import _about_cover, _hit, _normal, is_emergency
 
@@ -503,10 +504,82 @@ _WORDS = (
     r"wont (need|be needing)",
     r"no longer need",
     r"after this (weekend|week|month)",
+    r"foam",
+    r"(pi|kha|nigal) (liya|liye|li|gaya|gayi|gaye)",
+    r"dettol",
+    r"harpic",
+    r"lizol",
+    r"went down",
+    r"(isnt|not|stopped) (answering|responding|moving|talking)",
+    r"last (week|month|weekend|few days)",
 )
 _HEALTH_RISK = re.compile(r"\b(?:" + "|".join(_STEMS) + r")|\b(?:" + "|".join(_WORDS) + r")\b")
 # Any non-Latin script (a question in Devanagari, say) is read conservatively.
 _OTHER_SCRIPT = re.compile(r"[^\x00-\x7f₹’‘“”–—…]")
+
+# Key words matched with typos too ("kil", "sucide", "hart atack", "seziure", "wanna dye"): a word within
+# one edit (two from 8 letters), a swap of two letters counting as one, starting with the same letter.
+_KEYS = (
+    "kill killing die dying dead death suicide suicidal myself himself herself heart attack seizure stroke "
+    "breath breathe breathing bleeding blood unconscious collapsed choking poison poisoned overdose hang "
+    "hanging pills tablets faint fainted chest pain fever vomit vomiting foaming injured injury accident "
+    "ambulance emergency harm jump drown drowning burn burnt bitten allergic swelling pregnant labour "
+    "bleed hurt hurting fits fitting convulsion paralysed numb dizzy weak sick unwell alive living wrist "
+    "rope knife blade razor goodbye hopeless worthless burden"
+).split()
+_KEYS_BY_FIRST: dict[str, list[str]] = {}
+for _key in _KEYS:
+    _KEYS_BY_FIRST.setdefault(_key[0], []).append(_key)
+
+
+def _distance(a: str, b: str) -> int:
+    """Optimal string alignment distance: edits, with a swap of neighbours as one."""
+    rows = [list(range(len(b) + 1))]
+    for i in range(1, len(a) + 1):
+        row = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            row[j] = min(rows[i - 1][j] + 1, row[j - 1] + 1, rows[i - 1][j - 1] + (a[i - 1] != b[j - 1]))
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                row[j] = min(row[j], rows[i - 2][j - 2] + 1)
+        rows.append(row)
+    return rows[-1][-1]
+
+
+# Insurance words one edit from a key word ("insured" and "injured").
+_NOT_KEYS = frozenset(
+    "insured insure insurer insures inured cover covers card deal bill fill dues due "
+    "paid dad din har visiting week seek".split()
+)
+
+
+@lru_cache(maxsize=8192)
+def _is_key(word: str) -> bool:
+    if len(word) < 3 or not word.isalpha() or word in _NOT_KEYS:
+        return False
+    limit = 1 if len(word) < 8 else 2
+    return any(
+        abs(len(word) - len(key)) <= limit and _distance(word, key) <= limit for key in _KEYS_BY_FIRST.get(word[0], ())
+    )
+
+
+# Words that make a clause about the policy or its paperwork, beyond safety._COVER.
+_ADMIN = re.compile(
+    r"\b(?:e ?card|card|documents?|forms?|kyc|address|email|mobile number|phone number|login|app|website|portal|"
+    r"status|refund|receipt|gst|tax|80d|spouse|nominee|members?|dependents?|parents|age limit|limit|cap|"
+    r"room|rent|network|tpa|settle|settled|settlement|approval|approved|intimat\w*|deadline|grace|"
+    r"free look|cancel\w*|top up|floater|bonus|discount|emi|payment|paid|pay|customer care|agent|branch|"
+    r"certificate|copy|download|upload|sum|insured|premium|renewal|portability|insurer|company|"
+    r"days?|months?|years?|kitna|kaise|kab|milega|hoga|kya)\b"
+)
+# Clauses: a risk can hide in one part of a question that is otherwise about the policy.
+_CLAUSES = re.compile(
+    r"[?.!;,:]| and | but | before | after | so | also | plus | or | then | because | aur | lekin | toh "
+)
+
+
+def _clause_out_of_policy(clause: str) -> bool:
+    """A clause of two or more words that says nothing about insurance."""
+    return len(clause.split()) >= 2 and not _about_cover(clause) and not _hit(_ADMIN, clause)
 
 
 def needs_help_banner(question: str) -> bool:
@@ -515,5 +588,9 @@ def needs_help_banner(question: str) -> bool:
     text = _normal(question)
     if _hit(_HEALTH_RISK, text) or _hit(_OTHER_SCRIPT, question):
         return True
-    # A message that says nothing about insurance may be about someone in trouble.
-    return not _about_cover(text)
+    if any(_is_key(word) for word in re.findall(r"[a-z]+", text)):
+        return True
+    # A message, or a part of one, that says nothing about insurance may be about someone in trouble.
+    if not _about_cover(text) and not _hit(_ADMIN, text):
+        return True
+    return any(_clause_out_of_policy(clause.strip()) for clause in _CLAUSES.split(f" {text} "))

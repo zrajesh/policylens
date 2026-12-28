@@ -63,9 +63,16 @@ function EmergencyAnswer({ summary }: { summary: string }) {
         <Siren size={20} aria-hidden="true" className="mt-0.5 shrink-0" />
         <span className="whitespace-pre-line">{summary}</span>
       </p>
-      <a href="tel:112" className="mt-3 inline-flex min-h-11 items-center rounded-md bg-white px-4 font-semibold text-emergency">
-        Call 112
-      </a>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <a href="tel:112" className="inline-flex min-h-11 items-center rounded-md bg-white px-4 font-semibold text-emergency">
+          Call 112
+        </a>
+        {summary.includes('14416') ? (
+          <a href="tel:14416" aria-label="Call Tele-MANAS 14416" className="inline-flex min-h-11 items-center rounded-md border border-white px-4 font-semibold text-white">
+            Tele-MANAS 14416
+          </a>
+        ) : null}
+      </div>
     </article>
   )
 }

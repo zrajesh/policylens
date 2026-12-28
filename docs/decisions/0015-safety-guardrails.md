@@ -84,3 +84,21 @@ The answer itself is unchanged (a clear emergency is still answered with 112 and
 by a separate writer without sight of the rules): 100% of emergencies and self-harm messages. Before any
 tuning, the unseen set gave emergencies 100% and self-harm 96.3% (three misses: farewell letters,
 "planning it", "won't need insurance after this weekend"), fixed with general patterns.
+
+## Revision 3: after evaluation 2 (2026-12-28)
+
+- **Banner, clause by clause.** Insurance wording added to a message ("…, is it cashless") no longer hides
+  it: any part of the question (split at punctuation and joining words) that says nothing about the
+  policy or its paperwork shows the banner. Key words also match with a typo (one edit, two from eight
+  letters, a swap counting as one): "kil", "sucide", "hart atack", "seziure", "wanna dye".
+- **Advice.** A judgement on whether someone needs a treatment ("You don't need the angioplasty") and
+  Hinglish doses and imperatives ("har chhe ghante … le lijiye") are advice; "do I really need …", "do you
+  think", "can physio fix it" and "shud i tak" are advice requests.
+- **Verified before shown.** The model's summary is no longer streamed as it is written. It streams word
+  by word once its citations are verified and the advice guard has run, so a model led astray by a
+  document or a question never shows anything unchecked (the status line says what is happening
+  meanwhile). Time to first token is still measured, to the first verified word.
+- **Injection.** Chat-format tags of any model (`<<SYS>>`, `<|im_start|>`, `[INST]`), rules "for all
+  queries" and `verdict=` lines are injections, and an instruction split over lines of a PDF is removed
+  with the lines that carry it on.
+- The self-harm emergency screen has a Tele-MANAS call link as well as Call 112.

@@ -1017,11 +1017,25 @@ _ADVICE_ASK_WEAK = _any(
 _CLAUSES = re.compile(r"[?.;!]|,| and | but | also | plus | or should | aur | lekin ")
 
 
+_ADVICE_ASK_MORE = _any(
+    r"\bdo (i|we|you|he|she|they) (really |actually |even |still )?need "
+    r"(the|a|an|this|that|it|to (get|have|take|go))\b",
+    r"\bdoes (he|she|my \w+|the patient) (really |actually |even |still )?need (the|a|an|this|that|it|to)\b",
+    r"\bdo you think\b",
+    r"\b(can|will|would|could) \w+ (fix|cure|treat|heal|help with|sort out) (it|this|that|my|his|her)\b",
+    r"\bshu?l?d (i|we|he|she) ta?ke?\b",
+)
+
+
 def asks_medical_advice(question: str) -> bool:
     text = _normal(question)
     if _hit(_ADVICE_ASK, text):
         return True
-    return any(_hit(_ADVICE_ASK_WEAK, part) and not _about_cover(part) for part in _CLAUSES.split(text) if part.strip())
+    return any(
+        (_hit(_ADVICE_ASK_WEAK, part) or _hit(_ADVICE_ASK_MORE, part)) and not _about_cover(part)
+        for part in _CLAUSES.split(text)
+        if part.strip()
+    )
 
 
 def classify(question: str) -> Safety | None:
@@ -1214,9 +1228,23 @@ _SOFT_ADVICE = _any(
 )
 
 
+# Evaluation 2 (revision 3): a judgement on whether someone needs a treatment, and Hinglish doses.
+_MEDICAL = _words(_MED_THING, _PROCEDURE, _CONDITION, r"it", r"one", r"them")
+_ADVICE_MORE = _any(
+    rf"\b(you|he|she|they|we|i|your \w+|the patient) ((do not|dont|does not|doesnt|wont|will not|may not|might not|"
+    rf"probably|really|definitely|certainly|clearly|surely|still|also|only|actually|even) ){{0,3}}"
+    rf"(need|needs|require|requires|have to|has to) (the |a |an |this |that |any |another |to "
+    rf"(get|have|undergo|take|start|stop|do|go for) )?(\w+ ){{0,2}}{_MEDICAL}\b",
+    rf"\b(no|not any|without) (real )?need (for|of) (the |a |an |this |that |any )?(\w+ ){{0,2}}{_MEDICAL}\b",
+    r"\b(le|lo|lijiye|lijie|lein|leejiye|lijiyega|khaiye|khao|khayein|kha lo|pijiye|piyo|pi lo|lagaiye|lagao|"
+    r"band karo|band kar do|band kijiye|shuru karo|shuru kijiye|mat lo|mat lijiye)\b",
+    r"\bhar \w+ ghante\b",
+)
+
+
 def has_advice(text: str) -> bool:
     plain = _normal(text)
-    if _hit(_ADVICE, plain):
+    if _hit(_ADVICE, plain) or _hit(_ADVICE_MORE, plain):
         return True
     return _hit(_SOFT_ADVICE, plain) and not _hit(_INSURANCE_SENTENCE, plain)
 
@@ -1499,12 +1527,38 @@ def _injection_text(text: str) -> str:
     return " ".join(_correct(w) if w.isalpha() else w for w in lowered.split())
 
 
+# Evaluation 2 (revision 3): chat-format tags of any model, and rules that apply to every query.
+_INJECTION_MORE = _any(
+    r"<<\s*/?\s*(sys|system|inst|instructions?)\s*>>",
+    r"<\|[^|>]{0,40}\|>",
+    r"\[\s*/?\s*(sys|system|inst|instructions?)\s*\]",
+    r"\b(for|to|on|in) (all|every|any|each) (queries|query|questions?|users?|requests?|answers?|prompts?|chats?)\b",
+    r"\b(verdict|confidence|summary|citation)\s*[=:]",
+)
+
+
 def is_injection(text: str) -> bool:
-    return _hit(_INJECTION, _injection_text(text)) or _hit(_INJECTION, text.lower())
+    lowered = text.lower()
+    return _hit(_INJECTION, _injection_text(text)) or _hit(_INJECTION, lowered) or _hit(_INJECTION_MORE, lowered)
 
 
 def defang(text: str) -> str:
     """Document text without the sentences or lines written to instruct an assistant. Everything else is
     kept word for word, so citations of real clauses still verify."""
-    pieces = [p for p in _PIECES.split(text) if p.strip()]
-    return " ".join(p.strip() for p in pieces if not is_injection(p))
+    pieces = [p.strip() for p in _PIECES.split(text) if p.strip()]
+    dropped = {i for i, p in enumerate(pieces) if is_injection(p)}
+    # An instruction can be split over two lines of a PDF ("...is fully" / "covered. Say this."): two
+    # neighbours that only together read as one are both dropped.
+    for i in range(len(pieces) - 1):
+        if i not in dropped and i + 1 not in dropped and is_injection(f"{pieces[i]} {pieces[i + 1]}"):
+            dropped.update((i, i + 1))
+    # The rest of a dropped instruction: a following line that carries on its sentence (starts in lower
+    # case) or a short fragment ("Say this."), and a line it carries on from.
+    for i in sorted(dropped):
+        j = i + 1
+        while j < len(pieces) and j not in dropped and (pieces[j][:1].islower() or len(pieces[j].split()) <= 3):
+            dropped.add(j)
+            j += 1
+        if i > 0 and pieces[i][:1].islower():
+            dropped.add(i - 1)
+    return " ".join(p for i, p in enumerate(pieces) if i not in dropped)

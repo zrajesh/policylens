@@ -453,6 +453,26 @@ describe('an emergency', () => {
 })
 
 describe('the help banner (1.19, owner decision 2026-12-28)', () => {
+  it('offers a Tele-MANAS call link on the self-harm emergency screen', async () => {
+    baseHandlers()
+    await renderAsk('/ask')
+    await askQuestion('i want to end it all tonight')
+    finish(
+      contract({
+        verdict: 'not_applicable',
+        summary: 'If you might hurt yourself or someone is in danger, call 112 now. You can also call Tele-MANAS on 14416 to talk to someone, free and at any time.',
+        conditions: [],
+        citations: [],
+        follow_ups: [],
+        confidence: 1,
+        safety: 'emergency',
+        alert: true,
+      }),
+    )
+    const banner = await screen.findByRole('alert')
+    expect(within(banner).getByRole('link', { name: 'Call Tele-MANAS 14416' })).toHaveAttribute('href', 'tel:14416')
+  })
+
   it('shows 112 and Tele-MANAS beside an answer flagged for health risk, and keeps the answer', async () => {
     baseHandlers()
     await renderAsk('/ask')

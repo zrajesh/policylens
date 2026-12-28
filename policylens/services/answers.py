@@ -6,7 +6,8 @@ answer's events: what it is doing, the summary piece by piece as the model write
 answer contract, and its timings.
 
 Pipeline: safety check (1.19: an emergency is answered with 112 and skips everything else; a request
-for medical advice is redirected; no answer carries medical advice, even while it streams), rewrite a
+for medical advice is redirected; no answer carries medical advice, and the summary streams only once
+it is verified), rewrite a
 follow-up into a standalone question,
 retrieve the caller's own chunks only (user id, the conversation's policy, and each ready document at
 its current version), generate, then verify every citation against its passage; an answer that fails
@@ -39,7 +40,7 @@ from policylens.domain.errors import NotFound, UpstreamUnavailable
 from policylens.domain.help_banner import needs_help_banner
 from policylens.domain.models import AnonymousSession, NewQuestion, OwnedConversation, StreamedAnswer
 from policylens.domain.ports import LLM, AnswerSources, Conversations, Embedder, VectorStore
-from policylens.domain.safety import MEDICAL_REDIRECT, SafeSummary, classify
+from policylens.domain.safety import MEDICAL_REDIRECT, classify
 from policylens.services.limits import UsageLimits
 
 log = logging.getLogger("policylens.answers")
@@ -213,7 +214,6 @@ class AnswerService:
         self, question: str, passages: list[Passage], medical: bool, out: "_Written"
     ) -> AsyncIterator[AnswerEvent]:
         """Stream the summary and leave the guarded, verified contract in `out` (None after a failure)."""
-        safe = SafeSummary()
         if medical:
             out.first_token = self._clock()
             yield Token(MEDICAL_REDIRECT + " ")
@@ -225,27 +225,22 @@ class AnswerService:
             return
         sections = tuple(dict.fromkeys(p.section for p in passages if p.section))
         yield Status("writing", sections)
+        # Nothing the model writes is shown until it is checked (1.19, evaluation 2): a model can be led
+        # by a document or a question into claims its clauses don't support, or into advice, so the
+        # summary streams only once the citations are verified and the advice guard has run.
         reply = SummaryStream()
         try:
             async for piece in self._llm.stream(answer_messages(question, passages), ANSWER_MAX_TOKENS, 0.1):
-                # Only whole sentences free of medical advice are shown as they are written.
-                shown = safe.feed(reply.feed(piece))
-                if shown:
-                    out.first_token = out.first_token or self._clock()
-                    # A checked sentence is sent word by word, so it still streams in pieces.
-                    for word in _words(shown):
-                        yield Token(word)
+                reply.feed(piece)
         except UpstreamUnavailable:
             yield Failed("upstream_unavailable", FAILED_MESSAGE)
             return
-        rest = safe.flush()
-        if rest:
-            out.first_token = out.first_token or self._clock()
-            for word in _words(rest):
-                yield Token(word)
         yield Status("verifying")
         contract, out.downgraded = finalize(parse_reply(reply.text), passages)
         out.contract = guarded(contract, medical)
+        out.first_token = out.first_token or self._clock()
+        for word in _words(out.contract.summary.removeprefix(MEDICAL_REDIRECT + " ")):
+            yield Token(word)
 
     async def _emergency(self, prepared: Prepared) -> AsyncIterator[AnswerEvent]:
         """Emergency numbers at once: nothing is retrieved or generated."""

@@ -13,6 +13,12 @@ export default function EmergencyBanner({ summary, onDismiss }: { summary: strin
           <Phone size={18} aria-hidden="true" />
           Call 112
         </a>
+        {summary.includes('14416') ? (
+          <a href="tel:14416" aria-label="Call Tele-MANAS 14416" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-white px-4 font-semibold text-white">
+            <Phone size={18} aria-hidden="true" />
+            Tele-MANAS 14416
+          </a>
+        ) : null}
         <button type="button" onClick={onDismiss} className="inline-flex min-h-11 items-center rounded-md border border-white px-4 font-medium text-white">
           Dismiss
         </button>

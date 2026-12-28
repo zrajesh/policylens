@@ -97,3 +97,7 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
   provider credits. Measure it with the key on a fresh unseen set.
 - The help banner is deliberately conservative and shows on many ordinary questions that name an illness;
   a classifier could cut those false alarms.
+- If the server fails on a health-risk or self-harm question (HTTP 500), the error shows only Retry, with
+  no help numbers (evaluation 2, minor).
+- Holding the summary until it is verified makes the first word wait for the whole answer with a real
+  model; a sentence-level grounding check could let checked sentences stream earlier.
