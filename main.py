@@ -43,6 +43,7 @@ from policylens.services.limits import Limits, UsageLimits
 from policylens.services.policies import PolicyService
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService
+from policylens.services.safety_classifier import LLMSafetyClassifier
 from policylens.services.sessions import SessionService
 from policylens.services.statuses import DocumentStatusService
 from policylens.services.summary import SummaryService
@@ -51,7 +52,7 @@ from policylens.workflows import build_functions, build_inngest_client
 
 
 def build_rag_service(providers: Providers, store: VectorStore) -> RagService:
-    return RagService(providers.embeddings, store, providers.llm)
+    return RagService(providers.embeddings, store, providers.llm, LLMSafetyClassifier(providers.llm))
 
 
 def build_ingestor(providers: Providers, store: VectorStore) -> Ingestor:
@@ -122,6 +123,7 @@ def create_app(settings: Settings) -> FastAPI:
         vectors,
         providers.llm,
         limits,
+        LLMSafetyClassifier(providers.llm),
     )
     history = ConversationService(conversations)
     files = DocumentFileService(SqlDocumentRepository(db), storage)

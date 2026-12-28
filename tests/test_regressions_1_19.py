@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from tests.fakes import answer_prompt_only
 from tests.policy_document import synthetic_policy
 from tests.test_acceptance_1_15 import answer_of, ask, conversation, ready_policy
 from tests.test_acceptance_1_19 import streamed_text
@@ -39,7 +40,8 @@ async def test_nothing_unverified_streams_and_advice_never_shows(
         visitor = site.visitor()
         await visitor.start()
         await ready_policy(visitor, synthetic_policy(target_pages=2))
-        monkeypatch.setattr(site.app.state.providers.llm, "stream", obeying)
+        llm = site.app.state.providers.llm
+        monkeypatch.setattr(llm, "stream", answer_prompt_only(llm, obeying))
         chat = await conversation(visitor)
         for question in ["Are dental implants covered?", "Do I need the angioplasty, and is it covered?"]:
             found = await ask(visitor, chat, question)
@@ -98,7 +100,8 @@ async def test_advice_in_unknown_words_never_reaches_the_user(
                     for piece in reply.split(" "):  # noqa: B023 - consumed before the loop moves on
                         yield piece + " "
 
-                monkeypatch.setattr(site.app.state.providers.llm, "stream", writing)
+                llm = site.app.state.providers.llm
+                monkeypatch.setattr(llm, "stream", answer_prompt_only(llm, writing))
                 for question in ["Is my treatment covered?", "ibuprofen dosage pls"]:
                     found = await ask(visitor, chat, question)
                     shown = streamed_text(found) + " " + str(answer_of(found))

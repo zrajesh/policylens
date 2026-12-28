@@ -517,3 +517,17 @@ class FakePolicyFields:
 
     async def current(self, user_id: uuid.UUID, policy_id: uuid.UUID) -> list[SummaryField] | None:
         return self.saved.get((user_id, policy_id))
+
+
+def answer_prompt_only(llm: Any, fake: Any) -> Any:
+    """`llm.stream` with only the answer and rewrite prompts going to `fake` (a misbehaving model): the
+    safety classifier's prompts (1.19) still reach the simulator, which applies the rules, so a test of
+    the rules is not passed by the classifier failing closed."""
+    original = llm.stream
+
+    def stream(messages: Any, *args: Any, **kwargs: Any) -> Any:
+        if str(messages[0].get("content", "")).startswith("TASK: safety-"):
+            return original(messages, *args, **kwargs)
+        return fake(messages, *args, **kwargs)
+
+    return stream

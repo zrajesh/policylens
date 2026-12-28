@@ -13,6 +13,7 @@ from policylens.adapters.providers._http import client, json_body, malformed
 from policylens.adapters.resilience import Retry, RetryPolicy, check_status
 from policylens.domain.errors import UpstreamUnavailable
 from policylens.domain.ports import ChatMessage
+from policylens.domain.safety_judge import simulated_reply
 
 log = logging.getLogger("policylens.providers")
 
@@ -222,8 +223,9 @@ def _simulated_rewrite(user: str) -> str:
 
 
 class SimulatedLLM:
-    """Deterministic. The answer and rewrite prompts get replies in their own formats (see
-    _simulated_answer); any other prompt gets the first context passage, or a fixed reply."""
+    """Deterministic. The answer, rewrite and safety-classifier prompts get replies in their own formats
+    (see _simulated_answer and safety_judge.simulated_reply); any other prompt gets the first context
+    passage, or a fixed reply."""
 
     provider = "simulator"
     request_path = True
@@ -239,6 +241,9 @@ class SimulatedLLM:
     def _reply(messages: list[ChatMessage]) -> str:
         user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
         system = next((m.get("content", "") for m in messages if m.get("role") == "system"), "")
+        safety = simulated_reply(system, user)
+        if safety is not None:
+            return safety
         if system.startswith("TASK: answer-"):
             return _simulated_answer(user)
         if system.startswith("TASK: rewrite-"):

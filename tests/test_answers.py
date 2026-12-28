@@ -8,7 +8,10 @@ from typing import Any
 
 import pytest
 
+from policylens.adapters.providers.llm import SimulatedLLM
 from policylens.adapters.ratelimit import InMemoryRateLimiter
+from policylens.adapters.registry import REQUEST_PATH
+from policylens.adapters.resilience import Retry
 from policylens.domain.answers import (
     DISCLAIMER,
     NO_POLICY_SUMMARY,
@@ -25,6 +28,7 @@ from policylens.domain.errors import NotFound, UpstreamUnavailable
 from policylens.domain.models import AnonymousSession, NewQuestion, OwnedConversation, StreamedAnswer
 from policylens.services.answers import AnswerService, Done, Failed, Final, Status, Token
 from policylens.services.limits import Limits, UsageLimits
+from policylens.services.safety_classifier import LLMSafetyClassifier
 from tests.fakes import FakeEmbedder, OwnedMemoryStore
 
 NOW = datetime(2026, 12, 27, tzinfo=UTC)
@@ -279,8 +283,14 @@ REPLY = (
 
 
 async def service(
-    llm: ScriptedLLM, store: OwnedMemoryStore, ready: list[tuple[uuid.UUID, int]], conversations: Conversations
+    llm: Any,
+    store: OwnedMemoryStore,
+    ready: list[tuple[uuid.UUID, int]],
+    conversations: Conversations,
+    classifier: LLMSafetyClassifier | None = None,
 ) -> tuple[AnswerService, Sources]:
+    """`classifier` defaults to the simulated one (the rules), on its own simulated model, so these tests
+    see only the answer and rewrite calls."""
     sources = Sources(ready)
     open_limits = Limits(
         window_s=3600,
@@ -291,7 +301,8 @@ async def service(
         sessions_per_ip=100,
     )
     limits = UsageLimits(InMemoryRateLimiter(), open_limits)
-    return AnswerService(conversations, sources, FakeEmbedder(), store, llm, limits), sources
+    classifier = classifier or LLMSafetyClassifier(SimulatedLLM(Retry(REQUEST_PATH)))
+    return AnswerService(conversations, sources, FakeEmbedder(), store, llm, limits, classifier), sources
 
 
 def session(user: uuid.UUID = USER) -> AnonymousSession:

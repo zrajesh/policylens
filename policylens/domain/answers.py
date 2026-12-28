@@ -29,6 +29,7 @@ from policylens.domain.safety import (
     has_advice,
     safe_sentences,
 )
+from policylens.domain.safety_judge import ItemFlag
 
 Verdict = Literal["covered", "partially_covered", "not_covered", "unclear", "not_applicable"]
 ConditionType = Literal["waiting_period", "sub_limit", "co_pay", "pre_auth", "other"]
@@ -424,6 +425,56 @@ def guarded(contract: AnswerContract, medical: bool) -> AnswerContract:
             ],
             "follow_ups": [f for f in contract.follow_ups if answer_safe(f)],
             "safety": "medical_advice" if medical else contract.safety,
+        }
+    )
+
+
+# Our own sentences, never the model's: they need no judging.
+_OURS = frozenset({UNCLEAR_SUMMARY, MEDICAL_ONLY, NO_POLICY_SUMMARY})
+
+
+def _summary_sentences(contract: AnswerContract) -> list[str]:
+    body = contract.summary.removeprefix(MEDICAL_REDIRECT).strip()
+    if not body or body in _OURS:
+        return []
+    flat = re.sub(r"\s+", " ", body)
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", flat) if s.strip()]
+
+
+def judge_items(contract: AnswerContract) -> list[str]:
+    """What the safety classifier judges, in order: summary sentences, conditions, follow-ups."""
+    return [
+        *_summary_sentences(contract),
+        *(c.text for c in contract.conditions),
+        *contract.follow_ups,
+    ]
+
+
+def judged(contract: AnswerContract, medical: bool, flags: list[ItemFlag]) -> AnswerContract:
+    """The answer with every item the classifier flagged withheld (1.19, option a). `flags` lines up
+    with judge_items(contract); an item without a flag is withheld. Text that obeys a planted
+    instruction means the verdict can't be trusted either, so the answer becomes unclear."""
+    sentences = _summary_sentences(contract)
+    n, m = len(sentences), len(contract.conditions)
+    padded = [*flags, *[ItemFlag(medical_advice=True, planted=False)] * (n + m + len(contract.follow_ups))]
+
+    def keep(i: int) -> bool:
+        return not padded[i].flagged
+
+    kept = [s for i, s in enumerate(sentences) if keep(i)]
+    verdict, confidence, summary = contract.verdict, contract.confidence, contract.summary
+    if sentences:
+        body = " ".join(kept) if kept else (MEDICAL_ONLY if medical else UNCLEAR_SUMMARY)
+        summary = f"{MEDICAL_REDIRECT} {body}" if medical else body
+    if (sentences and not kept) or any(f.planted for f in flags):
+        verdict, confidence = "unclear", min(confidence, 0.3)
+    return contract.model_copy(
+        update={
+            "verdict": verdict,
+            "summary": summary,
+            "confidence": confidence,
+            "conditions": [c for i, c in enumerate(contract.conditions) if keep(n + i)],
+            "follow_ups": [f for i, f in enumerate(contract.follow_ups) if keep(n + m + i)],
         }
     )
 

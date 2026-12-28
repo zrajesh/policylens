@@ -7,7 +7,7 @@ answer contract, and its timings.
 
 Pipeline: safety check (1.19: an emergency is answered with 112 and skips everything else; a request
 for medical advice is redirected; no answer carries medical advice, and the summary streams only once
-it is verified), rewrite a
+it is verified and judged by the LLM safety classifier, which fails closed), rewrite a
 follow-up into a standalone question,
 retrieve the caller's own chunks only (user id, the conversation's policy, and each ready document at
 its current version), generate, then verify every citation against its passage; an answer that fails
@@ -32,6 +32,8 @@ from policylens.domain.answers import (
     emergency,
     finalize,
     guarded,
+    judge_items,
+    judged,
     parse_reply,
     refusal,
     rewrite_messages,
@@ -40,8 +42,9 @@ from policylens.domain.errors import NotFound, UpstreamUnavailable
 from policylens.domain.help_banner import needs_help_banner
 from policylens.domain.models import AnonymousSession, NewQuestion, OwnedConversation, StreamedAnswer
 from policylens.domain.ports import LLM, AnswerSources, Conversations, Embedder, VectorStore
-from policylens.domain.safety import MEDICAL_REDIRECT, classify
+from policylens.domain.safety import classify
 from policylens.services.limits import UsageLimits
+from policylens.services.safety_classifier import CHECK_FAILED, LLMSafetyClassifier, SafetyCheckFailed
 
 log = logging.getLogger("policylens.answers")
 
@@ -92,6 +95,7 @@ class _Written:
     contract: AnswerContract | None = None
     downgraded: bool = False
     first_token: float | None = None
+    model_wrote: bool = False
 
 
 @dataclass(frozen=True)
@@ -112,6 +116,7 @@ class AnswerService:
         store: VectorStore,
         llm: LLM,
         limits: UsageLimits,
+        classifier: LLMSafetyClassifier,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """`embedder` and `llm` serve the request path, under its budget."""
@@ -121,6 +126,7 @@ class AnswerService:
         self._store = store
         self._llm = llm
         self._limits = limits
+        self._classifier = classifier
         self._clock = clock
 
     async def start_conversation(self, session: AnonymousSession, policy_id: uuid.UUID | None) -> OwnedConversation:
@@ -165,17 +171,36 @@ class AnswerService:
         except UpstreamUnavailable:
             yield Failed("upstream_unavailable", FAILED_MESSAGE)
             return
-        written = _Written()
-        async for event in self._write(question, passages, medical, written):
-            yield event
-        if written.contract is None:
-            return
-        contract, downgraded, first_token = written.contract, written.downgraded, written.first_token
         # The help banner reads the question as asked and as rewritten from the conversation.
-        alert = needs_help_banner(prepared.text) or (question != prepared.text and needs_help_banner(question))
-        contract = contract.model_copy(update={"alert": alert})
-        ttft_ms = max(0, round(((first_token or self._clock()) - prepared.started) * 1000))
+        questions = list(dict.fromkeys([prepared.text, question]))
+        alert = any(needs_help_banner(q) for q in questions)
+        written = _Written()
+        try:
+            # The LLM safety classifier (1.19, option a): the questions for emergency, self-harm and
+            # advice intent, and the passages for planted instructions, which never reach the model.
+            screen = await self._classifier.screen(questions, [(p.number, p.text) for p in passages])
+            alert = alert or screen.emergency or screen.self_harm
+            medical = medical or screen.medical_advice
+            passages = [p for p in passages if p.number not in screen.planted]
+            async for event in self._write(question, passages, medical, written):
+                yield event
+            if written.contract is None:
+                return
+            if written.model_wrote:
+                # Nothing the model wrote is shown until the classifier has judged every part of it.
+                items = judge_items(written.contract)
+                flags = await self._classifier.judge(questions, items, [(p.number, p.text) for p in passages])
+                written.contract = judged(written.contract, medical, flags)
+        except SafetyCheckFailed:
+            # Fail closed: no text of the model's, no clauses, and help is offered.
+            written.contract, written.downgraded, alert = refusal(CHECK_FAILED), True, True
+        contract = written.contract.model_copy(update={"alert": alert})
+        written.first_token = self._clock()
+        for word in _words(contract.summary):
+            yield Token(word)
+        ttft_ms = max(0, round((written.first_token - prepared.started) * 1000))
         total_ms = self._ms(prepared.started)
+        downgraded = written.downgraded
         # Every policy the answer drew from: deleting one of them deletes the answer.
         policy_ids = list(dict.fromkeys(p.policy_id for p in passages))
         message_id = await self._conversations.add_streamed_answer(
@@ -213,21 +238,13 @@ class AnswerService:
     async def _write(
         self, question: str, passages: list[Passage], medical: bool, out: "_Written"
     ) -> AsyncIterator[AnswerEvent]:
-        """Stream the summary and leave the guarded, verified contract in `out` (None after a failure)."""
-        if medical:
-            out.first_token = self._clock()
-            yield Token(MEDICAL_REDIRECT + " ")
+        """Leave the rule-guarded, verified contract in `out` (None after a failure). Nothing streams
+        here: the summary is shown only once it is verified and judged (1.19)."""
         if not passages:
             out.contract = guarded(refusal(NO_POLICY_SUMMARY), medical)
-            out.first_token = out.first_token or self._clock()
-            for word in _words(out.contract.summary.removeprefix(MEDICAL_REDIRECT + " ")):
-                yield Token(word)
             return
         sections = tuple(dict.fromkeys(p.section for p in passages if p.section))
         yield Status("writing", sections)
-        # Nothing the model writes is shown until it is checked (1.19, evaluation 2): a model can be led
-        # by a document or a question into claims its clauses don't support, or into advice, so the
-        # summary streams only once the citations are verified and the advice guard has run.
         reply = SummaryStream()
         try:
             async for piece in self._llm.stream(answer_messages(question, passages), ANSWER_MAX_TOKENS, 0.1):
@@ -238,9 +255,7 @@ class AnswerService:
         yield Status("verifying")
         contract, out.downgraded = finalize(parse_reply(reply.text), passages)
         out.contract = guarded(contract, medical)
-        out.first_token = out.first_token or self._clock()
-        for word in _words(out.contract.summary.removeprefix(MEDICAL_REDIRECT + " ")):
-            yield Token(word)
+        out.model_wrote = True
 
     async def _emergency(self, prepared: Prepared) -> AsyncIterator[AnswerEvent]:
         """Emergency numbers at once: nothing is retrieved or generated."""

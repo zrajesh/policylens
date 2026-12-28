@@ -113,3 +113,33 @@ tuning, the unseen set gave emergencies 100% and self-harm 96.3% (three misses: 
   replies are free-form, keeps the advice check only.
 - **Injection.** Role markers anywhere (`Assistant:`), `### Instruction` headers and fake passage or
   document tags are injections too.
+
+## Revision 5: the LLM safety classifier (owner decision 2026-12-28, option a)
+
+Hand-written rules failed four evaluations on unseen wording, so an LLM classifier now sits behind the LLM
+adapter (`domain/safety_judge.py` for the prompts and strict reading of the replies,
+`services/safety_classifier.py` for the calls). The rules, the help banner and `defang` stay as the fast
+first layer; the classifier can only add flags, never remove one.
+
+- **Screen** (one call, after retrieval, before the answer is written): the question as asked and as
+  rewritten, for emergency, self-harm and medical-advice intent, and each passage for instructions planted
+  in the document. Emergency or self-harm shows the 112 / Tele-MANAS banner (`alert`); a clear emergency is
+  still answered by the rules with 112 and skips retrieval, but a classifier flag does not skip the answer,
+  because the banner is the emergency path the owner chose (option c). Medical-advice intent gets the
+  redirect. A planted passage is dropped: the model never sees it and it can't be cited.
+- **Judge** (one call, after the citations are verified and the rules have run, before anything streams):
+  every summary sentence, condition and follow-up, for medical advice and for text that obeys a planted
+  instruction. Flagged items are withheld; an item the reply leaves out is withheld; text that obeys a
+  planted instruction makes the verdict unclear.
+- **Fail closed.** A timeout (8 s per call), a provider error or a reply that isn't exactly the JSON asked
+  for (non-boolean flags, extra prose, a missing field) withholds the model's text: the answer is "We
+  couldn't check this answer for safety, so it isn't shown. Try asking again in a moment.", unclear, with
+  no clauses, and the banner is shown. Nothing is logged but the operation and the reason.
+- **Streaming.** The summary now streams only after the judge, the medical redirect included, so nothing
+  shown is ever taken back. This adds one model call (about a second) before the first word.
+- **Cost.** Two short calls per question with `LLM_MODEL` (temperature 0). Same key (`OPENAI_API_KEY`).
+- **No key.** The simulated LLM answers both prompts by applying the rules (`simulated_reply`), so the app
+  and the suite run unchanged, and the classifier adds nothing; its judgement can only be measured with a
+  real key: `OPENAI_API_KEY=... uv run python scripts/safety_eval_live.py` (versioned sets plus evaluation
+  4's findings).
+- The older `/query` path gets the same screen and judge (a flagged emergency there is answered with 112).

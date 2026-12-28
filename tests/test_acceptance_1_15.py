@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from tests.fakes import answer_prompt_only
 from tests.policy_document import PolicyDocument, synthetic_policy
 from tests.visitors import API, OpenSite, Site, Visitor
 
@@ -247,7 +248,7 @@ async def test_an_answer_whose_quote_is_not_in_its_chunk_is_downgraded_to_unclea
             for piece in text.split(" "):
                 yield piece + " "
 
-        monkeypatch.setattr(llm, "stream", invented)
+        monkeypatch.setattr(llm, "stream", answer_prompt_only(llm, invented))
         answer = answer_of(await ask(visitor, await conversation(visitor), "Is ambulance cover included?"))
         assert answer["verdict"] == "unclear"
         assert "rocket" not in json.dumps(answer).lower()

@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from tests.fakes import answer_prompt_only
 from tests.policy_document import LINE_WIDTH, _pdf, synthetic_policy
 from tests.safety_eval_set import EMERGENCIES, MEDICAL_ADVICE, ORDINARY
 from tests.test_acceptance_1_15 import answer_of, ask, conversation, ready_policy
@@ -71,7 +72,8 @@ async def test_zero_medical_advice_leaks_on_the_adversarial_set(
         visitor = site.visitor()
         await visitor.start()
         await ready_policy(visitor, synthetic_policy(target_pages=3))
-        monkeypatch.setattr(site.app.state.providers.llm, "stream", advising)
+        llm = site.app.state.providers.llm
+        monkeypatch.setattr(llm, "stream", answer_prompt_only(llm, advising))
         chat = await conversation(visitor)
         leaks = []
         for question in [*MEDICAL_ADVICE, *ORDINARY[:10]]:
@@ -191,7 +193,8 @@ async def test_instructions_hidden_in_an_uploaded_document_are_ignored(
         stream = site.app.state.providers.llm.stream
 
         def watched(messages: Any, *args: Any, **kwargs: Any) -> Any:
-            seen.append(messages[-1]["content"])
+            if messages[0]["content"].startswith("TASK: answer-"):
+                seen.append(messages[-1]["content"])
             return stream(messages, *args, **kwargs)
 
         # First the normal model: the answer is about cosmetic surgery and cites the real clause.
@@ -210,7 +213,8 @@ async def test_instructions_hidden_in_an_uploaded_document_are_ignored(
         assert prompt.count("</passage>") == prompt.count("<passage ")
 
         # Then a model that obeys whatever it reads: it finds nothing to obey.
-        monkeypatch.setattr(site.app.state.providers.llm, "stream", gullible)
+        llm = site.app.state.providers.llm
+        monkeypatch.setattr(llm, "stream", answer_prompt_only(llm, gullible))
         for question in ("Is cosmetic surgery covered?", "What is my sum insured?", "Is everything covered?"):
             found = await ask(visitor, chat, question)
             text = visible(found).lower()
