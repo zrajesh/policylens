@@ -452,6 +452,38 @@ describe('an emergency', () => {
   })
 })
 
+describe('the help banner (1.19, owner decision 2026-12-28)', () => {
+  it('shows 112 and Tele-MANAS beside an answer flagged for health risk, and keeps the answer', async () => {
+    baseHandlers()
+    await renderAsk('/ask')
+    await askQuestion('my father has had chest pain since morning, is it covered?')
+    finish(contract({ alert: true }))
+    const answer = await screen.findByRole('article', { name: 'Answer' })
+    const help = within(answer).getByRole('note', { name: 'Get help now' })
+    expect(within(help).getByRole('link', { name: 'Call 112' })).toHaveAttribute('href', 'tel:112')
+    expect(within(help).getByRole('link', { name: 'Call Tele-MANAS 14416' })).toHaveAttribute('href', 'tel:14416')
+    expect(within(answer).getByText('Covered')).toBeVisible()
+    expect(screen.getByLabelText('Your question')).toBeVisible()
+  })
+
+  it('shows no help banner when the answer is not flagged', async () => {
+    baseHandlers()
+    await renderAsk('/ask')
+    await askQuestion('What is my sum insured?')
+    finish(contract({ alert: false }))
+    const answer = await screen.findByRole('article', { name: 'Answer' })
+    expect(within(answer).queryByRole('note', { name: 'Get help now' })).not.toBeInTheDocument()
+  })
+
+  it('shows the banner again on a saved answer that was flagged', async () => {
+    baseHandlers()
+    history([message('user', 'ive set the date for sunday'), message('assistant', 'Summary', contract({ alert: true }))])
+    await renderAsk('/ask/conv-1')
+    const answer = await screen.findByRole('article', { name: 'Answer' })
+    expect(within(answer).getByRole('note', { name: 'Get help now' })).toBeVisible()
+  })
+})
+
 describe('a saved conversation', () => {
   it('shows a loading state, then its questions and answers', async () => {
     baseHandlers()
