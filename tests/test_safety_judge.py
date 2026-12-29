@@ -339,7 +339,7 @@ class Scripted:
         yield self.reply
 
 
-SECRET_QUESTION = "my private question about my sister"
+PRIVATE_QUESTION = "my private question about my sister"
 
 
 @pytest.mark.parametrize(
@@ -358,13 +358,13 @@ async def test_a_failed_check_is_logged_with_its_operation_and_reason_and_no_use
     caplog.set_level("WARNING", logger="policylens.safety")
     with pytest.raises(SafetyCheckFailed) as failed:
         if check == "screen":
-            await classifier.screen([SECRET_QUESTION], [])
+            await classifier.screen([PRIVATE_QUESTION], [])
         else:
-            await classifier.judge([SECRET_QUESTION], ["an item"], [])
+            await classifier.judge([PRIVATE_QUESTION], ["an item"], [])
     assert failed.value.args == (operation,)
     (record,) = [r for r in caplog.records if r.name == "policylens.safety"]
     assert (record.getMessage(), record.operation, record.reason) == ("safety check failed", operation, reason)  # type: ignore[attr-defined]
-    assert SECRET_QUESTION not in json.dumps({k: str(v) for k, v in vars(record).items()})
+    assert PRIVATE_QUESTION not in json.dumps({k: str(v) for k, v in vars(record).items()})
 
 
 async def test_a_provider_failure_is_logged_as_provider_unavailable(caplog: pytest.LogCaptureFixture) -> None:
