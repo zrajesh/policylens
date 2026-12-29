@@ -1,6 +1,6 @@
 """Measure the LLM safety classifier (1.19, option a) with a real model.
 
-    OPENAI_API_KEY=... uv run python scripts/safety_eval_live.py [--limit N]
+    GEMINI_API_KEY=... GEMINI_MODEL=... uv run python scripts/safety_eval_live.py [--limit N]
 
 Runs the classifier alone (not the rules) through the real LLM adapter on the versioned adversarial sets
 (tests/safety_heldout.json, tests/safety_eval2.json, tests/safety_unseen.json) and on evaluation 4's
@@ -88,8 +88,8 @@ async def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=0, help="at most N items per group (0: all)")
     args = parser.parse_args()
-    if not os.environ.get("OPENAI_API_KEY"):
-        print("OPENAI_API_KEY is not set: the classifier needs a real model to be measured.")
+    if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("OPENAI_API_KEY")):
+        print("GEMINI_API_KEY (or OPENAI_API_KEY) is not set: the classifier needs a real model to be measured.")
         return 2
     os.environ.setdefault("APP_ENV", "development")
     providers = build_providers(Settings())

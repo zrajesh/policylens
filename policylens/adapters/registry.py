@@ -69,7 +69,8 @@ _SPECS: dict[str, _Spec] = {
     ),
 }
 
-PROVIDER_KEYS = tuple(sorted({env for spec in _SPECS.values() for env, _ in spec.keys}))
+# GEMINI_API_KEY is another name for the LLM and embeddings key (see Settings.openai_api_key).
+PROVIDER_KEYS = tuple(sorted({env for spec in _SPECS.values() for env, _ in spec.keys} | {"GEMINI_API_KEY"}))
 
 
 @dataclass(frozen=True)

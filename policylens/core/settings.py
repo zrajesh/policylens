@@ -21,6 +21,17 @@ def _secret(name: str) -> str | None:
     return (os.getenv(name) or "").strip() or None
 
 
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+
+def _llm_base_url() -> str:
+    """OPENAI_BASE_URL wins; with only a Gemini key, Google's OpenAI-compatible endpoint is used."""
+    explicit = _secret("OPENAI_BASE_URL")
+    if explicit:
+        return explicit
+    return GEMINI_BASE_URL if _secret("GEMINI_API_KEY") else "https://api.openai.com/v1"
+
+
 def _env_float(name: str, default: float) -> float:
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -92,10 +103,10 @@ class Settings:
     health_timeout_s: float = field(default_factory=lambda: float(_env("HEALTH_TIMEOUT_S", "1.0")))
     embed_model: str = field(default_factory=lambda: _env("EMBED_MODEL", "text-embedding-3-small"))
     embed_dim: int = field(default_factory=lambda: _env_int("EMBED_DIM", 1536))
-    llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "gpt-4o-mini"))
+    llm_model: str = field(default_factory=lambda: _secret("LLM_MODEL") or _secret("GEMINI_MODEL") or "gpt-4o-mini")
     # Longest a collected (not streamed) answer may take before the fallback reply is sent.
     llm_complete_timeout_s: float = field(default_factory=lambda: _env_float("LLM_COMPLETE_TIMEOUT_S", 20.0))
-    openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
+    openai_base_url: str = field(default_factory=_llm_base_url)
     rerank_model: str = field(default_factory=lambda: _env("RERANK_MODEL", "rerank-v3.5"))
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET", "policylens"))
     s3_region: str = field(default_factory=lambda: _env("S3_REGION", "auto"))
@@ -114,7 +125,10 @@ class Settings:
     malware_provider: str = field(default_factory=lambda: _env("MALWARE_PROVIDER", "auto"))
     oauth_provider: str = field(default_factory=lambda: _env("OAUTH_PROVIDER", "auto"))
     # Secrets: never logged, never part of repr.
-    openai_api_key: str | None = field(default_factory=lambda: _secret("OPENAI_API_KEY"), repr=False)
+    # The LLM key: GEMINI_API_KEY (Google AI Studio) or OPENAI_API_KEY, both through the OpenAI-compatible API.
+    openai_api_key: str | None = field(
+        default_factory=lambda: _secret("GEMINI_API_KEY") or _secret("OPENAI_API_KEY"), repr=False
+    )
     llama_cloud_api_key: str | None = field(default_factory=lambda: _secret("LLAMA_CLOUD_API_KEY"), repr=False)
     cohere_api_key: str | None = field(default_factory=lambda: _secret("COHERE_API_KEY"), repr=False)
     s3_access_key_id: str | None = field(default_factory=lambda: _secret("S3_ACCESS_KEY_ID"), repr=False)
