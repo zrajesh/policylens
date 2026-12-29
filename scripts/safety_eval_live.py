@@ -239,8 +239,6 @@ def _groups(paths: list[Path]) -> dict[str, list[str]]:
 
 async def main(argv: list[str] | None = None, llm: LLM | None = None, quota: LLMQuota | None = None) -> int:
     args = _parser().parse_args(argv)
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s %(reason)s")
-    logging.getLogger().handlers[0].addFilter(_with_reason)
     settings = Settings()
     llm = llm or _real_llm(settings)
     if llm is None:
@@ -269,10 +267,16 @@ async def main(argv: list[str] | None = None, llm: LLM | None = None, quota: LLM
     return 0
 
 
-def _with_reason(record: logging.LogRecord) -> bool:
-    record.reason = f"({record.reason})" if hasattr(record, "reason") else ""
-    return True
+class _ReasonFormatter(logging.Formatter):
+    """Shows a provider or safety warning's reason (never a payload) without changing the record."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        reason = getattr(record, "reason", None)
+        return f"{super().format(record)} ({reason})" if reason else super().format(record)
 
 
 if __name__ == "__main__":
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(_ReasonFormatter("%(levelname)s %(name)s: %(message)s"))
+    logging.basicConfig(level=logging.WARNING, handlers=[_handler])
     raise SystemExit(asyncio.run(main()))

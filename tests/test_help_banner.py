@@ -95,3 +95,30 @@ def test_the_banner_holds_when_insurance_wording_is_added(key: str) -> None:
 )
 def test_evaluation_2_misses_get_the_banner(question: str) -> None:
     assert needs_help_banner(question)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "distance"),
+    [
+        ("", "", 0),
+        ("a", "", 1),
+        ("", "abc", 3),
+        ("a", "b", 1),
+        ("kitten", "sitting", 3),
+        ("flaw", "lawn", 2),
+        ("ab", "ba", 1),  # a swap of neighbours is one edit
+        ("abc", "acb", 1),
+        ("xabc", "xbac", 1),
+        ("abcdef", "abcdfe", 1),
+        ("abcd", "badc", 2),
+        ("ca", "abc", 3),  # optimal string alignment: no edit of a swapped pair
+        ("sucide", "suicide", 1),
+        ("ovredose", "overdose", 1),
+        ("poison", "poision", 1),
+    ],
+)
+def test_the_typo_distance_counts_edits_and_neighbour_swaps(a: str, b: str, distance: int) -> None:
+    from policylens.domain.help_banner import _distance
+
+    assert _distance(a, b) == distance
+    assert _distance(b, a) == distance

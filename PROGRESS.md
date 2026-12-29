@@ -71,6 +71,27 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Change requests from the owner
 
+- 2026-12-29 (open; the owner, in the build session after the quota ran out): wait for the Gemini quota to
+  reset, do the rest of the work meanwhile, then evaluate, without using up the free tier. Plan, in order:
+  1. **Gate: no Gemini request before 2026-12-30T08:05Z** (the free tier resets at midnight Pacific, 08:00
+     UTC). A run that starts earlier does only work that needs no LLM (M.1 groundwork: mutation tests,
+     audits, the simulator walkthrough), or stops after `./init.sh`; it doesn't count as a no-progress
+     run and doesn't set WAITING.
+  2. **Budget for the day: 18 requests**, counted by the ledger of ADR 0018 (`.local/llm_budget.json`,
+     Gemini defaults). Never run the old full measurement; never pass `--all`.
+  3. **Probe first, 1 request:** `uv run python scripts/safety_eval_live.py --probe`. If the reply is a
+     400 about `reasoning_effort`, probe once more with `LLM_REASONING_EFFORT=` (empty). If it times out
+     (the response doesn't start within 1.5 s per attempt), stop: record the times under Blockers and set
+     WAITING, because raising `LLM_ATTEMPT_TIMEOUT_S` departs from 0.3's 2 s rule and is the owner's call.
+  4. **Evaluate 1.19 with at most 15 requests.** The evaluator writes its own fresh set and runs
+     `uv run python scripts/safety_eval_live.py --set <its set> --budget 12` (only the rules' misses are
+     sent, grouped as the app groups them). It checks the app with the real model on at most one
+     question (3 requests); every other Ask, upload and viewer check runs with `LLM_PROVIDER=simulator`.
+     If items are left unchecked, commit the evaluator's set and `.local/safety_eval_cache.json` under
+     `docs/engineering/evidence/` and finish the next day; nothing is asked twice.
+  5. **Then M.1**, with the LLM simulated except for guard checks that 1.19's evidence doesn't already
+     cover (keep 2 requests spare). Mutation results are in `docs/engineering/mutation.md`.
+
 - 2026-12-29 (handled 2026-12-29T16:50Z: the real call fails on quota and capacity, see Blockers): the LLM is now Google Gemini. The cloud environment sets `GEMINI_MODEL=gemini-3.8-flash`,
   `EMBEDDINGS_PROVIDER=simulator` and a placeholder `GEMINI_API_KEY`. The real key is a network secret: the
   environment's proxy adds `Authorization: Bearer <key>` to requests to generativelanguage.googleapis.com,
