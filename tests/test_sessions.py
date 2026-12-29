@@ -10,7 +10,7 @@ import pytest
 from policylens.adapters.ratelimit import InMemoryRateLimiter
 from policylens.domain.errors import RateLimited, Unauthenticated, UpstreamUnavailable
 from policylens.services.limits import Limits, UsageLimits
-from policylens.services.sessions import RETENTION_DAYS, SESSION_TTL, SessionService, hash_token, new_token
+from policylens.services.sessions import RETENTION_DAYS, SESSION_TTL, SessionService, SweepResult, hash_token, new_token
 from tests.fakes import FakeCache, FakeSessionStore, FakeStorage, FakeVectors
 
 NOW = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
@@ -255,3 +255,44 @@ async def test_sweep_works_through_more_than_one_batch() -> None:
     clock.now = NOW
     assert (await sessions.sweep()).purged == 250
     assert store.users == {}
+
+
+async def test_sweep_reads_stale_users_in_bounded_batches() -> None:
+    clock = Clock(NOW - timedelta(days=9))
+    store = FakeSessionStore()
+    asked: list[int] = []
+    read = store.stale_users
+
+    async def spy(created_before: datetime, now: datetime, limit: int) -> list[uuid.UUID]:
+        asked.append(limit)
+        return await read(created_before, now, limit)
+
+    store.stale_users = spy  # type: ignore[method-assign]
+    sessions = service(store, clock=clock, sessions_per_ip=1000)
+    for _ in range(150):
+        await sessions.start(None, None)
+    clock.now = NOW
+    assert (await sessions.sweep()).purged == 150
+    assert asked and set(asked) == {100}
+
+
+async def test_sweep_counts_every_failure_and_logs_only_the_user_and_error_type(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class BrokenUploads(FakeStorage):
+        async def delete(self, key: str) -> None:
+            raise UpstreamUnavailable("storage said: secret-bucket-detail")
+
+    clock = Clock(NOW - timedelta(days=10))
+    store = FakeSessionStore()
+    sessions = service(store, uploads=BrokenUploads(), clock=clock)
+    users = [await sessions.start(None, None) for _ in range(3)]
+    for started in users:
+        store.keys[started.session.user_id] = ["k" * 32 + ".pdf"]
+    clock.now = NOW
+    caplog.set_level("WARNING")
+    assert await sessions.sweep() == SweepResult(purged=0, failed=3)
+    failures = [r for r in caplog.records if r.getMessage() == "session purge failed"]
+    assert {r.user_id for r in failures} == {str(u.session.user_id) for u in users}  # type: ignore[attr-defined]
+    assert {r.error_type for r in failures} == {"UpstreamUnavailable"}  # type: ignore[attr-defined]
+    assert "secret-bucket-detail" not in caplog.text

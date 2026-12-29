@@ -51,3 +51,4 @@ frontend/*.tsbuildinfo
 
 # Local services (scripts/services.sh)
 /.local/
+/mutants/

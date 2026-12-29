@@ -68,3 +68,15 @@ def migrated_db_url() -> str:
     cfg.set_main_option("sqlalchemy.url", url)
     command.upgrade(cfg, "head")
     return url
+
+
+@pytest.fixture(autouse=True)
+def _fresh_guard_caches() -> None:
+    """Under mutation testing (mutmut sets MUTANT_UNDER_TEST), workers are forked from a process whose
+    memoised guard helpers are already warm, so a mutant inside them would never run. Start each test
+    with empty caches there; the normal suite keeps them."""
+    if os.environ.get("MUTANT_UNDER_TEST"):
+        from policylens.domain import help_banner, safety
+
+        safety._correct.cache_clear()
+        help_banner._is_key.cache_clear()

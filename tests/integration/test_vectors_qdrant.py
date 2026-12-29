@@ -94,3 +94,16 @@ async def test_search_can_be_limited_to_documents_at_their_current_version(store
         "stale",
         "not ready",
     }
+
+
+async def test_delete_for_document_removes_only_that_document_of_that_owner(store: QdrantVectorStore) -> None:
+    """Deleting a policy removes its document's points, and a document id of another owner removes nothing."""
+    keep, gone = point(A, PA1, "keep"), point(A, PA1, "gone")
+    theirs = {**point(B, PB, "theirs"), "document_id": gone["document_id"]}
+    await store.upsert([str(uuid.uuid4()) for _ in range(3)], [[1.0, 0.0]] * 3, [keep, gone, theirs])
+    await store.delete_for_document(A, uuid.UUID(gone["document_id"]))
+    # Read straight after: the delete has finished (wait=True), not merely been queued.
+    assert [p["text"] for p in await store.search([1.0, 0.0], 10, user_id=A)] == ["keep"]
+    assert [p["text"] for p in await store.search([1.0, 0.0], 10, user_id=B)] == ["theirs"]
+    await store.delete_for_document(B, uuid.UUID(keep["document_id"]))
+    assert [p["text"] for p in await store.search([1.0, 0.0], 10, user_id=A)] == ["keep"]

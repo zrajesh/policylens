@@ -314,3 +314,75 @@ async def test_a_classifier_failure_is_one_error() -> None:
 
     with pytest.raises(SafetyCheckFailed):
         await LLMSafetyClassifier(Down()).screen(["q"], [])  # type: ignore[arg-type]
+
+
+class Scripted:
+    """A model that answers with `reply`, raises `fail`, or never answers; it records how it was asked."""
+
+    provider, request_path, policy = "fake", True, None
+
+    def __init__(self, reply: str = "", fail: Exception | None = None, hang: bool = False) -> None:
+        self.reply, self.fail, self.hang = reply, fail, hang
+        self.asked: list[tuple[int, float]] = []
+
+    async def complete(self, *a: Any, **k: Any) -> str:
+        raise AssertionError
+
+    async def stream(self, messages: Any, max_tokens: int = 1024, temperature: float = 0.2) -> AsyncIterator[str]:
+        import asyncio
+
+        self.asked.append((max_tokens, temperature))
+        if self.hang:
+            await asyncio.sleep(10)
+        if self.fail:
+            raise self.fail
+        yield self.reply
+
+
+SECRET_QUESTION = "my private question about my sister"
+
+
+@pytest.mark.parametrize(
+    ("model", "check", "operation", "reason"),
+    [
+        (Scripted(hang=True), "screen", "safety.screen", "ran out of time"),
+        (Scripted(fail=None, reply="not json"), "screen", "safety.screen", "unreadable reply"),
+        (Scripted(reply="not json"), "judge", "safety.judge", "unreadable reply"),
+        (Scripted(hang=True), "judge", "safety.judge", "ran out of time"),
+    ],
+)
+async def test_a_failed_check_is_logged_with_its_operation_and_reason_and_no_user_text(
+    model: Scripted, check: str, operation: str, reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    classifier = LLMSafetyClassifier(model, timeout_s=0.05)  # type: ignore[arg-type]
+    caplog.set_level("WARNING", logger="policylens.safety")
+    with pytest.raises(SafetyCheckFailed) as failed:
+        if check == "screen":
+            await classifier.screen([SECRET_QUESTION], [])
+        else:
+            await classifier.judge([SECRET_QUESTION], ["an item"], [])
+    assert failed.value.args == (operation,)
+    (record,) = [r for r in caplog.records if r.name == "policylens.safety"]
+    assert (record.getMessage(), record.operation, record.reason) == ("safety check failed", operation, reason)  # type: ignore[attr-defined]
+    assert SECRET_QUESTION not in json.dumps({k: str(v) for k, v in vars(record).items()})
+
+
+async def test_a_provider_failure_is_logged_as_provider_unavailable(caplog: pytest.LogCaptureFixture) -> None:
+    from policylens.domain.errors import UpstreamUnavailable
+
+    caplog.set_level("WARNING", logger="policylens.safety")
+    with pytest.raises(SafetyCheckFailed):
+        await LLMSafetyClassifier(Scripted(fail=UpstreamUnavailable("down"))).judge(["q"], ["i"], [])  # type: ignore[arg-type]
+    (record,) = [r for r in caplog.records if r.name == "policylens.safety"]
+    assert (record.operation, record.reason) == ("safety.judge", "provider unavailable")  # type: ignore[attr-defined]
+
+
+async def test_the_checks_ask_deterministically_with_their_own_reply_room() -> None:
+    from policylens.services.safety_classifier import JUDGE_MAX_TOKENS, SCREEN_MAX_TOKENS
+
+    screen = Scripted(reply='{"emergency": false, "self_harm": false, "medical_advice": false, "planted": []}')
+    await LLMSafetyClassifier(screen).screen(["q"], [])  # type: ignore[arg-type]
+    judge = Scripted(reply='{"flags": [{"n": 1, "medical_advice": false, "planted": false}]}')
+    assert await LLMSafetyClassifier(judge).judge(["q"], ["i"], []) == [OK]  # type: ignore[arg-type]
+    assert screen.asked == [(SCREEN_MAX_TOKENS, 0.0)] and judge.asked == [(JUDGE_MAX_TOKENS, 0.0)]
+    assert SCREEN_MAX_TOKENS < JUDGE_MAX_TOKENS

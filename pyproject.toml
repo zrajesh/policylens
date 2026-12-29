@@ -26,6 +26,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "mutmut>=3",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
@@ -61,3 +62,21 @@ ignore_missing_imports = true
 module = "policylens.workflows"
 disallow_untyped_defs = false
 disable_error_code = ["arg-type", "var-annotated", "return-value", "index", "no-untyped-def"]
+
+[tool.mutmut]
+# Mutation testing of the critical modules (coding standards: at least 80%); see docs/engineering/mutation.md.
+# `only_mutate` names the module under test; the selection is the tests that own those modules.
+source_paths = ["policylens/"]
+only_mutate = [
+  "policylens/repositories/vectors.py", "policylens/repositories/sessions.py", "policylens/services/sessions.py",
+  "policylens/services/safety_classifier.py", "policylens/domain/safety_judge.py", "policylens/domain/answers.py",
+  "policylens/domain/help_banner.py", "policylens/domain/safety.py",
+]
+pytest_add_cli_args_test_selection = [
+  "tests/test_scoping.py", "tests/test_sessions.py", "tests/test_acceptance_1_0.py", "tests/test_regressions_1_0.py",
+  "tests/integration/test_vectors_qdrant.py", "tests/integration/test_session_repositories.py",
+  "tests/test_answers.py", "tests/test_safety.py", "tests/test_help_banner.py", "tests/test_safety_judge.py",
+  "tests/test_acceptance_1_19_banner.py", "tests/test_acceptance_1_19_classifier.py",
+]
+also_copy = ["main.py", "scripts/", "migrations/", "alembic.ini", "features.json", "docs/", ".env.example", "pyproject.toml"]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q", "--deselect", "tests/test_scoping.py::test_every_search_call_in_the_app_passes_user_id"]

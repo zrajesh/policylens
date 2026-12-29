@@ -65,6 +65,12 @@ def test_the_qdrant_filter_always_names_the_owner() -> None:
         ("user_id", str(USER_A)),
         ("policy_id", str(POLICY)),
     ]
+    document = uuid.uuid4()
+    with_document = owner_filter(USER_A, document_id=document)
+    assert [(c.key, c.match.value) for c in with_document.must] == [  # type: ignore[union-attr]
+        ("user_id", str(USER_A)),
+        ("document_id", str(document)),
+    ]
 
 
 async def test_qdrant_search_sends_the_owner_filter(monkeypatch: pytest.MonkeyPatch) -> None:

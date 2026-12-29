@@ -245,6 +245,7 @@ class _LLM:
 
 
 async def test_the_older_query_path_is_guarded_too() -> None:
+    _Embedder.calls = 0  # class-level counter: start from zero whatever ran before in this process
     rag = RagService(_Embedder(), _Vectors(), _LLM())  # type: ignore[arg-type]
     user = uuid.uuid4()
     urgent = await rag.ask("my dad collapsed", 5, user_id=user)
