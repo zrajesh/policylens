@@ -10,7 +10,8 @@ from typing import Any
 import httpx
 
 from policylens.adapters.providers._http import client, json_body, malformed
-from policylens.adapters.resilience import Retry, RetryPolicy, check_status
+from policylens.adapters.providers.llm_quota import LLMQuota
+from policylens.adapters.resilience import Retry, RetryPolicy, TransientError, check_status
 from policylens.domain.errors import UpstreamUnavailable
 from policylens.domain.ports import ChatMessage
 from policylens.domain.safety_judge import simulated_reply
@@ -25,7 +26,11 @@ class OpenAICompatibleLLM:
 
     complete() collects the stream, so nobody sees the answer until it ends. Its whole call is capped
     at `complete_s`, and running out raises UpstreamUnavailable, so the caller can send its fallback.
-    It is used only in background steps (the ask workflow), never inside an HTTP request."""
+    It is used only in background steps (the ask workflow), never inside an HTTP request.
+
+    Every request, retries included, first takes a slot from `quota` (ADR 0018), and a 429 tells the
+    quota how long to stop. `reasoning_effort` is sent when set (Gemini thinking models), and
+    `thinking_tokens` is added to every max_tokens, so the thinking doesn't use up the reply's room."""
 
     provider = "openai"
     request_path = True
@@ -39,6 +44,9 @@ class OpenAICompatibleLLM:
         transport: httpx.AsyncBaseTransport | None = None,
         generation_s: float = 60.0,
         complete_s: float = 20.0,
+        quota: LLMQuota | None = None,
+        reasoning_effort: str | None = None,
+        thinking_tokens: int = 0,
     ) -> None:
         self._api_key = api_key
         self._model = model
@@ -47,6 +55,9 @@ class OpenAICompatibleLLM:
         self._transport = transport
         self._generation_s = generation_s
         self._complete_s = complete_s
+        self._quota = quota or LLMQuota(None)
+        self._reasoning_effort = reasoning_effort
+        self._thinking_tokens = thinking_tokens
 
     @property
     def policy(self) -> RetryPolicy:
@@ -64,22 +75,29 @@ class OpenAICompatibleLLM:
     async def stream(
         self, messages: list[ChatMessage], max_tokens: int = 1024, temperature: float = 0.2
     ) -> AsyncIterator[str]:
-        body = {
+        body: dict[str, Any] = {
             "model": self._model,
             "messages": messages,
-            "max_tokens": max_tokens,
+            "max_tokens": max_tokens + self._thinking_tokens,
             "temperature": temperature,
             "stream": True,
         }
+        if self._reasoning_effort:
+            body["reasoning_effort"] = self._reasoning_effort
         headers = {"Authorization": f"Bearer {self._api_key}"}
         # One budget until the answer starts: response headers and the first chunk together.
         first_by = self._retry.deadline()
         async with client(self._transport, self.policy.timeout_s) as http:
 
             async def open_stream() -> tuple[httpx.Response, list[str] | None]:
+                # Waiting for a request slot uses at most half of this attempt's time.
+                await self._quota.acquire(self.policy.timeout_s / 2)
                 request = http.build_request("POST", self._url, json=body, headers=headers)
                 response = await http.send(request, stream=True)
                 try:
+                    if response.status_code == 429:
+                        delay = self._quota.on_rate_limited(await response.aread())
+                        raise TransientError("HTTP 429", delay)
                     check_status(response)
                     if "text/event-stream" in response.headers.get("content-type", ""):
                         return response, None
@@ -110,7 +128,8 @@ class OpenAICompatibleLLM:
         while True:
             gap = min(self.policy.timeout_s, stop_at - loop.time())
             if not started and first_by is not None:
-                gap = min(gap, first_by - loop.time())
+                # Before the first token the model may still be thinking: the first-token budget bounds it.
+                gap = min(stop_at, first_by) - loop.time()
             try:
                 if gap <= 0:
                     raise TimeoutError

@@ -43,7 +43,7 @@ from policylens.services.limits import Limits, UsageLimits
 from policylens.services.policies import PolicyService
 from policylens.services.query import QUERY_EVENT, QueryService
 from policylens.services.rag import RagService
-from policylens.services.safety_classifier import LLMSafetyClassifier
+from policylens.services.safety_classifier import SAFETY_TIMEOUT_S, LLMSafetyClassifier
 from policylens.services.sessions import SessionService
 from policylens.services.statuses import DocumentStatusService
 from policylens.services.summary import SummaryService
@@ -51,8 +51,10 @@ from policylens.services.uploads import DOCUMENT_UPLOADED, RetryService, UploadS
 from policylens.workflows import build_functions, build_inngest_client
 
 
-def build_rag_service(providers: Providers, store: VectorStore) -> RagService:
-    return RagService(providers.embeddings, store, providers.llm, LLMSafetyClassifier(providers.llm))
+def build_rag_service(
+    providers: Providers, store: VectorStore, safety_timeout_s: float = SAFETY_TIMEOUT_S
+) -> RagService:
+    return RagService(providers.embeddings, store, providers.llm, LLMSafetyClassifier(providers.llm, safety_timeout_s))
 
 
 def build_ingestor(providers: Providers, store: VectorStore) -> Ingestor:
@@ -61,10 +63,14 @@ def build_ingestor(providers: Providers, store: VectorStore) -> Ingestor:
 
 
 def build_job_runner(
-    providers: Providers, store: VectorStore, db: async_sessionmaker[AsyncSession], storage: ObjectStorage
+    providers: Providers,
+    store: VectorStore,
+    db: async_sessionmaker[AsyncSession],
+    storage: ObjectStorage,
+    safety_timeout_s: float = SAFETY_TIMEOUT_S,
 ) -> JobRunner:
     return JobRunner(
-        build_rag_service(providers, store),
+        build_rag_service(providers, store, safety_timeout_s),
         build_ingestor(providers, store),
         SqlDocumentRepository(db),
         SqlConversationRepository(db),
@@ -95,7 +101,7 @@ def create_app(settings: Settings) -> FastAPI:
         # Built on first use, so startup stays fast.
         nonlocal runner
         if runner is None:
-            runner = build_job_runner(providers, vectors, db, storage)
+            runner = build_job_runner(providers, vectors, db, storage, settings.safety_timeout_s)
         return runner
 
     client = build_inngest_client(settings)
@@ -123,7 +129,7 @@ def create_app(settings: Settings) -> FastAPI:
         vectors,
         providers.llm,
         limits,
-        LLMSafetyClassifier(providers.llm),
+        LLMSafetyClassifier(providers.llm, settings.safety_timeout_s),
     )
     history = ConversationService(conversations)
     files = DocumentFileService(SqlDocumentRepository(db), storage)

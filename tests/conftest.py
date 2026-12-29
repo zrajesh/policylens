@@ -26,6 +26,11 @@ for _name in PROVIDER_KEYS:
 for _cap in CAPABILITIES:
     os.environ.pop(f"{_cap.upper()}_PROVIDER", None)
 os.environ.setdefault("SIM_DIR", tempfile.mkdtemp(prefix="policylens-sim-"))
+# The LLM request budget (ADR 0018) is off in the suite, whose networks are fakes, and its ledger never
+# touches the real one. Tests of the budget set their own limits.
+for _name in ("LLM_DAILY_REQUESTS", "LLM_REQUESTS_PER_MINUTE"):
+    os.environ[_name] = "0"
+os.environ["LLM_BUDGET_FILE"] = str(Path(os.environ["SIM_DIR"]) / "llm_budget.json")
 # The suite never writes into the development stores: files go to a temporary folder and vectors to
 # their own collection. Tests that run the whole app point it at the test database themselves.
 os.environ.setdefault("QDRANT_COLLECTION", "policylens_test")

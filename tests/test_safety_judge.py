@@ -292,8 +292,11 @@ def test_the_app_wires_the_classifier_into_both_answer_paths() -> None:
     import main
 
     source = inspect.getsource(main)
-    assert "RagService(providers.embeddings, store, providers.llm, LLMSafetyClassifier(providers.llm))" in source
-    assert "LLMSafetyClassifier(providers.llm)," in source
+    assert (
+        "RagService(providers.embeddings, store, providers.llm, LLMSafetyClassifier(providers.llm, safety_timeout_s))"
+        in source
+    )
+    assert "LLMSafetyClassifier(providers.llm, settings.safety_timeout_s)," in source
 
 
 async def test_a_classifier_failure_is_one_error() -> None:

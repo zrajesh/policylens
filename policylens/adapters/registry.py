@@ -6,7 +6,7 @@ set, otherwise the simulator), "simulator", or the real provider's name. Product
 
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -14,6 +14,7 @@ import httpx
 from policylens.adapters.providers.email import ResendEmail, SimulatedEmail
 from policylens.adapters.providers.embeddings import OpenAIEmbedder, SimulatedEmbedder
 from policylens.adapters.providers.llm import OpenAICompatibleLLM, SimulatedLLM
+from policylens.adapters.providers.llm_quota import LLMQuota
 from policylens.adapters.providers.malware import CloudmersiveScanner, SimulatedScanner
 from policylens.adapters.providers.oauth import GoogleOAuth, SimulatedOAuth
 from policylens.adapters.providers.parser import LlamaParseParser, SimulatedParser
@@ -129,15 +130,37 @@ def build_providers(
         return retry_override or Retry(_SPECS[cap].policy)
 
     s = settings
+
+    def llm_retry() -> Retry:
+        """The LLM's budget (ADR 0018): each attempt waits LLM_ATTEMPT_TIMEOUT_S for the response to start
+        (1.5 s by default, as for every request-path adapter), and the first token may take up to
+        LLM_FIRST_TOKEN_S in all, because a thinking model thinks before it streams."""
+        if retry_override:
+            return retry_override
+        return Retry(
+            replace(
+                REQUEST_PATH,
+                timeout_s=s.llm_attempt_timeout_s,
+                retries=s.llm_retries,
+                deadline_s=max(REQUEST_PATH.deadline_s or 0, s.llm_first_token_s),
+            )
+        )
+
+    # Shared through a file by every process only when a limit is set; otherwise in memory.
+    limited = bool(s.llm_daily_requests or s.llm_requests_per_minute)
+    quota = LLMQuota(s.llm_budget_file if limited else None, s.llm_daily_requests, s.llm_requests_per_minute)
     sim_secret = secrets.token_bytes(32)  # per process: simulated links can't be forged from outside
     real: dict[str, Callable[[], Any]] = {
         "llm": lambda: OpenAICompatibleLLM(
             _key(s.openai_api_key),
             s.llm_model,
             s.openai_base_url,
-            retry("llm"),
+            llm_retry(),
             transport,
             complete_s=s.llm_complete_timeout_s,
+            quota=quota,
+            reasoning_effort=s.llm_reasoning_effort or None,
+            thinking_tokens=s.llm_thinking_tokens,
         ),
         "embeddings": lambda: OpenAIEmbedder(
             _key(s.openai_api_key), s.embed_model, s.openai_base_url, s.embed_dim, retry("embeddings"), transport

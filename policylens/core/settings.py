@@ -32,6 +32,34 @@ def _llm_base_url() -> str:
     return GEMINI_BASE_URL if _secret("GEMINI_API_KEY") else "https://api.openai.com/v1"
 
 
+def _on_gemini() -> bool:
+    return _llm_base_url().startswith("https://generativelanguage.googleapis.com/")
+
+
+def _llm_default(name: str, openai: str, gemini: str) -> str:
+    """An LLM setting whose default depends on the provider: Gemini's protect its free tier (ADR 0018)."""
+    raw = os.getenv(name)
+    if raw is not None and raw.strip():
+        return raw.strip()
+    return gemini if _on_gemini() else openai
+
+
+def _llm_int(name: str, openai: int, gemini: int) -> int:
+    raw = _llm_default(name, str(openai), str(gemini))
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a whole number, not {raw!r}") from exc
+
+
+def _llm_float(name: str, openai: float, gemini: float) -> float:
+    raw = _llm_default(name, str(openai), str(gemini))
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a number of seconds, not {raw!r}") from exc
+
+
 def _env_float(name: str, default: float) -> float:
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -107,6 +135,21 @@ class Settings:
     # Longest a collected (not streamed) answer may take before the fallback reply is sent.
     llm_complete_timeout_s: float = field(default_factory=lambda: _env_float("LLM_COMPLETE_TIMEOUT_S", 20.0))
     openai_base_url: str = field(default_factory=_llm_base_url)
+    # LLM request budget and timing (ADR 0018). Defaults depend on the provider: on Gemini they fit the
+    # free tier (20 requests a day, 5 a minute, a thinking model). 0 means no limit.
+    llm_daily_requests: int = field(default_factory=lambda: _llm_int("LLM_DAILY_REQUESTS", 0, 18))
+    llm_requests_per_minute: int = field(default_factory=lambda: _llm_int("LLM_REQUESTS_PER_MINUTE", 0, 4))
+    llm_budget_file: Path = field(
+        default_factory=lambda: Path(_env("LLM_BUDGET_FILE", ".local/llm_budget.json")).resolve()
+    )
+    # Time to the first streamed token, retries included, and the number of retries.
+    llm_first_token_s: float = field(default_factory=lambda: _llm_float("LLM_FIRST_TOKEN_S", 2.0, 25.0))
+    # Each attempt's wait for the response to start: at most 2 s on the request path by default (0.3).
+    llm_attempt_timeout_s: float = field(default_factory=lambda: _llm_float("LLM_ATTEMPT_TIMEOUT_S", 1.5, 1.5))
+    llm_retries: int = field(default_factory=lambda: _llm_int("LLM_RETRIES", 3, 3))
+    llm_reasoning_effort: str = field(default_factory=lambda: _llm_default("LLM_REASONING_EFFORT", "", "low"))
+    llm_thinking_tokens: int = field(default_factory=lambda: _llm_int("LLM_THINKING_TOKENS", 0, 2048))
+    safety_timeout_s: float = field(default_factory=lambda: _llm_float("SAFETY_TIMEOUT_S", 8.0, 40.0))
     rerank_model: str = field(default_factory=lambda: _env("RERANK_MODEL", "rerank-v3.5"))
     s3_bucket: str = field(default_factory=lambda: _env("S3_BUCKET", "policylens"))
     s3_region: str = field(default_factory=lambda: _env("S3_REGION", "auto"))
@@ -140,6 +183,18 @@ class Settings:
     inngest_signing_key: str | None = field(default_factory=lambda: _secret("INNGEST_SIGNING_KEY"), repr=False)
     inngest_event_key: str | None = field(default_factory=lambda: _secret("INNGEST_EVENT_KEY"), repr=False)
 
+    def _validate_llm(self) -> None:
+        if self.llm_daily_requests < 0 or self.llm_requests_per_minute < 0:
+            raise ConfigError("LLM_DAILY_REQUESTS and LLM_REQUESTS_PER_MINUTE can't be negative (0 is no limit)")
+        if not 0.5 <= self.llm_first_token_s <= 120 or not 1 <= self.safety_timeout_s <= 300:
+            raise ConfigError("LLM_FIRST_TOKEN_S must be 0.5-120 seconds and SAFETY_TIMEOUT_S 1-300 seconds")
+        if not 0.5 <= self.llm_attempt_timeout_s <= self.llm_first_token_s:
+            raise ConfigError("LLM_ATTEMPT_TIMEOUT_S must be at least 0.5 seconds and no more than LLM_FIRST_TOKEN_S")
+        if not 0 <= self.llm_retries <= 5 or self.llm_thinking_tokens < 0:
+            raise ConfigError("LLM_RETRIES must be 0-5 and LLM_THINKING_TOKENS can't be negative")
+        if self.llm_reasoning_effort not in ("", "none", "minimal", "low", "medium", "high"):
+            raise ConfigError("LLM_REASONING_EFFORT must be empty, none, minimal, low, medium or high")
+
     def validate(self) -> None:
         """Fail fast at startup on unsafe or incomplete configuration."""
         if not self.environment:
@@ -148,6 +203,7 @@ class Settings:
             )
         if not 1 <= self.llm_complete_timeout_s <= 300:
             raise ConfigError("LLM_COMPLETE_TIMEOUT_S must be between 1 and 300 seconds")
+        self._validate_llm()
         if self.environment not in ENVIRONMENTS:
             raise ConfigError(f"APP_ENV must be one of {', '.join(sorted(ENVIRONMENTS))}, not {self.environment!r}")
         if self.jobs_provider not in JOBS_PROVIDERS:
