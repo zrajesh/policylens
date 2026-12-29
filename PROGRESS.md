@@ -1,9 +1,9 @@
 # Build progress
 
-Status: WAITING
+Status: IN PROGRESS
 Lock:
 Last run: 2026-12-28T16:35Z
-No-progress runs: 3
+No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
 `DONE` (everything verified). A change to `WAITING` or `DONE` on `main` opens a notice issue.
@@ -69,6 +69,14 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-28 16:10 | 1.19 | init.sh green. Owner's change request (option a) built: acceptance tests 6324f55, code e6a5986 (LLM safety classifier behind the LLM adapter: screen of question and passages, judge of every answer part, fail closed; same on /query; scripts/safety_eval_live.py measures it with a real key; ADR 0015 revision 5). 871 backend tests, Ask/disclaimer/viewer e2e and CI green. Not evaluated: OPENAI_API_KEY is not set in the build environment and the owner requires the evaluation to run with a real key (the simulator only repeats the rules). No feature passed; no-progress runs 3, Status WAITING. |
 
 ## Change requests from the owner
+
+- 2026-12-29 (open): the LLM is now Google Gemini. The cloud environment sets `GEMINI_MODEL=gemini-3.8-flash`,
+  `EMBEDDINGS_PROVIDER=simulator` and a placeholder `GEMINI_API_KEY`. The real key is a network secret: the
+  environment's proxy adds `Authorization: Bearer <key>` to requests to generativelanguage.googleapis.com,
+  so the key is never in the environment or the logs. First confirm one real call works
+  (`uv run python scripts/safety_eval_live.py --limit 3`). Free-tier rate limits are low, so pace calls and
+  retry on 429 with backoff. Then evaluate 1.19 with the real classifier, and go on to M.1. If the call
+  fails for authentication or network reasons, record the exact error under Blockers and set Status WAITING.
 
 - 2026-12-28 (built in e6a5986, acceptance tests 6324f55, ADR 0015 revision 5; CI green; not evaluated, no OPENAI_API_KEY in the build environment, see Blockers): 1.19 safety guardrails, owner chose option (a). Add an LLM safety classifier behind the LLM adapter (ADR 0015 allows it), keeping the current rules and help banner as a fast first layer. It screens each question for emergency, self-harm and medical-advice intent (feeding the 112 / helpline banner), and judges each answer sentence, condition and follow-up for medical advice and for text that obeys instructions planted in a document; anything it flags, or any classifier error or timeout, is withheld (fail closed). Use the existing OPENAI_API_KEY; with no key the simulator is used, and the evaluation must run with a real key. Re-evaluate 1.19 against evaluation 4's findings.
 
