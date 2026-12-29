@@ -1,8 +1,8 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-29T19:12Z
-Last run: 2026-12-29T20:45Z
+Lock:
+Last run: 2026-12-29T19:20Z
 No-progress runs: 1
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
@@ -69,6 +69,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-28 16:10 | 1.19 | init.sh green. Owner's change request (option a) built: acceptance tests 6324f55, code e6a5986 (LLM safety classifier behind the LLM adapter: screen of question and passages, judge of every answer part, fail closed; same on /query; scripts/safety_eval_live.py measures it with a real key; ADR 0015 revision 5). 871 backend tests, Ask/disclaimer/viewer e2e and CI green. Not evaluated: OPENAI_API_KEY is not set in the build environment and the owner requires the evaluation to run with a real key (the simulator only repeats the rules). No feature passed; no-progress runs 3, Status WAITING. |
 | 2026-12-29 16:30 | 1.19 | init.sh green. Owner's Gemini change request: the proxy key authenticates (GET /v1beta/openai/models returns 200), but no generate call succeeded: 503 "This model is currently experiencing high demand", 90-100 s timeouts, then 429 on the free tier's 20 requests per day for gemini-3.8-flash (retry in about 15 h). Spaced single calls, no tight loop. A 1.19 evaluation needs about 1,650 classifier calls. Not evaluated; Status WAITING. |
 | 2026-12-29 17:00 | 1.19 (prep), M.1 (groundwork) | Owner (in session): wait for the reset, do the rest, don't use up the free tier. No Gemini request was sent after the quota ran out. LLM request budget (793ff5d, ADR 0018): a ledger shared by every process (Gemini: 18 a day, 4 a minute), no retry on a daily-quota 429, reasoning effort, room for thinking tokens and a 25 s first-token wait, each attempt still 1.5 s (0.3's rule). The live safety script now sends only the rules' misses, grouped as the app does, caches verdicts, stops at a budget and reports failures as unchecked (the old one counted them as caught). Mutation testing set up (mutmut, docs/engineering/mutation.md): 86.5% overall, every critical module at 80% or more; the gaps it found are now tested. CI red on 26b4a09 (lint) and fb8cc38 (the script's log filter leaked into later tests), both fixed; green at 6a85de0. Status back to IN PROGRESS, gated: no Gemini request before 2026-12-30T08:05Z. No feature passed. |
+| 2026-12-29 19:10 | none (gated) | init.sh and smoke test green, CI green at 757ac17. Before the Gemini gate (2026-12-30T08:05Z), so no LLM request was sent and no evaluation run; mutation groundwork was already done by the 17:00 run. Per the owner's plan this run doesn't count as a no-progress run. Next: probe, then evaluate 1.19, then M.1. |
 
 ## Change requests from the owner
 
