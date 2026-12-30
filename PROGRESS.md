@@ -1,8 +1,8 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-30T01:11Z
-Last run: 2026-12-30T00:10Z
+Lock:
+Last run: 2026-12-30T01:10Z
 No-progress runs: 1
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
@@ -75,6 +75,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-29 22:10 | none (gated) | init.sh and smoke test green, CI green at 6a85de0 (later commits are progress-only; gitleaks 8.24.3 installed). Before the Gemini gate (2026-12-30T08:05Z): no LLM request sent, no evaluation. Not a no-progress run (owner plan). Next: probe, evaluate 1.19, then M.1. |
 | 2026-12-29 23:10 | none (gated) | init.sh and smoke test green, CI green at f62eb4e (gitleaks 8.24.3). Before the Gemini gate (2026-12-30T08:05Z): no LLM request sent, no evaluation. Not a no-progress run (owner plan). Next: probe, evaluate 1.19, then M.1. |
 | 2026-12-30 00:10 | none (gated) | init.sh and smoke test green, CI green at 4b7dbfc (gitleaks 8.24.3). Before the Gemini gate (2026-12-30T08:05Z): no LLM request sent, no evaluation. Not a no-progress run (owner plan). Next: probe, evaluate 1.19, then M.1. |
+| 2026-12-30 01:10 | none (gated) | init.sh and smoke test green, CI green at 81ab573 (gitleaks 8.24.3 installed). Before the Gemini gate (2026-12-30T08:05Z): no LLM request sent, no evaluation. Not a no-progress run (owner plan). Next: probe, evaluate 1.19, then M.1. |
 
 ## Change requests from the owner
 
