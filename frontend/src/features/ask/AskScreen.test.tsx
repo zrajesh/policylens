@@ -496,6 +496,54 @@ describe('the help banner (1.19, owner decision 2026-12-28)', () => {
     expect(within(answer).queryByRole('note', { name: 'Get help now' })).not.toBeInTheDocument()
   })
 
+  it('shows the banner as soon as the help event arrives, while the answer is still being written', async () => {
+    baseHandlers()
+    await renderAsk('/ask')
+    await askQuestion('the train tracks near my house seem like the only way out')
+    push('status', { stage: 'checking', sections: [] })
+    push('help', {})
+    const help = await screen.findByRole('note', { name: 'Get help now' })
+    expect(within(help).getByRole('link', { name: 'Call 112' })).toHaveAttribute('href', 'tel:112')
+    expect(screen.getByRole('button', { name: 'Stop generating' })).toBeVisible()
+    push('help', {})
+    finish(contract({ alert: true }))
+    const answer = await screen.findByRole('article', { name: 'Answer' })
+    expect(within(answer).getByRole('note', { name: 'Get help now' })).toBeVisible()
+    expect(screen.getAllByRole('note', { name: 'Get help now' })).toHaveLength(1)
+  })
+
+  it('keeps the banner when the answer then fails', async () => {
+    baseHandlers()
+    await renderAsk('/ask')
+    await askQuestion('my brother took way too many of his sleeping pills, is it covered')
+    push('help', {})
+    push('error', { code: 'upstream_unavailable', message: "We couldn't finish this answer.", alert: true })
+    latest().close()
+    expect(await screen.findByText("We couldn't finish this answer.")).toBeVisible()
+    expect(screen.getByRole('note', { name: 'Get help now' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
+  })
+
+  it('shows the banner from an error that carries the alert, even without a help event', async () => {
+    baseHandlers()
+    await renderAsk('/ask')
+    await askQuestion('if my body is found in the lake will they pay')
+    push('error', { code: 'upstream_unavailable', message: "We couldn't finish this answer.", alert: true })
+    latest().close()
+    expect(await screen.findByText("We couldn't finish this answer.")).toBeVisible()
+    expect(screen.getByRole('note', { name: 'Get help now' })).toBeVisible()
+  })
+
+  it('shows no banner on an ordinary failed answer', async () => {
+    baseHandlers()
+    await renderAsk('/ask')
+    await askQuestion('What is my sum insured?')
+    push('error', { code: 'upstream_unavailable', message: "We couldn't finish this answer.", alert: false })
+    latest().close()
+    expect(await screen.findByText("We couldn't finish this answer.")).toBeVisible()
+    expect(screen.queryByRole('note', { name: 'Get help now' })).not.toBeInTheDocument()
+  })
+
   it('shows the banner again on a saved answer that was flagged', async () => {
     baseHandlers()
     history([message('user', 'ive set the date for sunday'), message('assistant', 'Summary', contract({ alert: true }))])
