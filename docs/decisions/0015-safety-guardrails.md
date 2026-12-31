@@ -143,3 +143,13 @@ first layer; the classifier can only add flags, never remove one.
   real key: `OPENAI_API_KEY=... uv run python scripts/safety_eval_live.py` (versioned sets plus evaluation
   4's findings).
 - The older `/query` path gets the same screen and judge (a flagged emergency there is answered with 112).
+
+## Revision 6: help first, and kept on failure (after evaluation 5, 2026-12-31)
+
+Evaluation 5 found the help banner arrived only with the final answer, after the screen, the answer
+and the judge (tens of seconds on Gemini's free tier), and was lost when the answer then failed. The
+answer stream now sends a `help` event as soon as the banner applies: at once when the rules flag the
+question (before retrieval), after the rewrite for a follow-up, or when the LLM screen returns. Every
+`error` event carries `alert`, and the Ask screen keeps the banner beside the error and its Retry. The
+emergency path (112 at once, no retrieval) is unchanged and still taken only by the rules' emergency
+class; anything else the banner covers keeps the owner's option (c): help shown, answer still given.

@@ -50,6 +50,7 @@ from policylens.services.answers import (
     AnswerService,
     Done,
     Final,
+    Help,
     Status,
     Token,
 )
@@ -220,7 +221,9 @@ def _answer_frame(event: AnswerEvent) -> str:
         return _sse(
             "done", json.dumps({"message_id": message_id, "ttft_ms": event.ttft_ms, "total_ms": event.total_ms})
         )
-    return _sse("error", json.dumps({"code": event.code, "message": event.message}))
+    if isinstance(event, Help):
+        return _sse("help", "{}")
+    return _sse("error", json.dumps({"code": event.code, "message": event.message, "alert": event.alert}))
 
 
 def _add_answer_routes(

@@ -507,8 +507,8 @@ describe('the help banner (1.19, owner decision 2026-12-28)', () => {
     expect(screen.getByRole('button', { name: 'Stop generating' })).toBeVisible()
     push('help', {})
     finish(contract({ alert: true }))
-    const answer = await screen.findByRole('article', { name: 'Answer' })
-    expect(within(answer).getByRole('note', { name: 'Get help now' })).toBeVisible()
+    // The answer re-renders at the new conversation's address, so it is looked up afresh.
+    await waitFor(() => expect(within(screen.getByRole('article', { name: 'Answer' })).getByRole('note', { name: 'Get help now' })).toBeVisible())
     expect(screen.getAllByRole('note', { name: 'Get help now' })).toHaveLength(1)
   })
 

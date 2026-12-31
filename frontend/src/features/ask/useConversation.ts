@@ -56,6 +56,7 @@ export default function useConversation({ conversationId, policyId, onStarted, o
         {
           onStatus: (stage, sections) => update(key, (turn) => ({ ...turn, stage, sections })),
           onToken: (text) => update(key, (turn) => ({ ...turn, text: turn.text + text })),
+          onHelp: () => update(key, (turn) => ({ ...turn, help: true })),
           onAnswer: (answer) => {
             got.answer = answer
             update(key, (turn) => ({ ...turn, answer, text: answer.summary }))
@@ -79,7 +80,8 @@ export default function useConversation({ conversationId, policyId, onStarted, o
     } catch (err) {
       if (controller.signal.aborted) return
       if (err instanceof ConnectionLost) update(key, (turn) => ({ ...turn, state: 'lost' }))
-      else update(key, (turn) => ({ ...turn, state: 'failed', error: err instanceof AnswerFailed ? err.message : errorMessage(err) }))
+      else if (err instanceof AnswerFailed) update(key, (turn) => ({ ...turn, state: 'failed', error: err.message, help: turn.help || err.alert }))
+      else update(key, (turn) => ({ ...turn, state: 'failed', error: errorMessage(err) }))
     } finally {
       if (running.current === controller) running.current = null
     }

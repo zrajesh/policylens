@@ -37,7 +37,7 @@ const answer = (quotes: string[], extra: Partial<AnswerContract> = {}): AnswerCo
   disclaimer: 'Informational only.',
   ...extra,
 })
-const turn = (key: string, contract: AnswerContract): Turn => ({ key, question: `Q ${key}`, state: 'done', stage: null, sections: [], text: '', answer: contract, error: '' })
+const turn = (key: string, contract: AnswerContract): Turn => ({ key, question: `Q ${key}`, state: 'done', stage: null, sections: [], text: '', answer: contract, error: '', help: false })
 
 const TURNS = [turn('a', answer(['First quote here.', 'Second quote here.'])), turn('b', answer(['Third quote here.']))]
 const NAMES = new Map([[DOC, 'shield.pdf']])

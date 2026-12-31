@@ -17,12 +17,14 @@ export type Turn = {
   answer: AnswerContract | null
   // Why it failed, in plain words (state failed).
   error: string
+  // The 112 / helpline banner applies (1.19): shown as soon as the server says so, even if the answer fails.
+  help: boolean
 }
 
 const NO_SECTIONS: string[] = []
 
 export function liveTurn(key: string, question: string): Turn {
-  return { key, question, state: 'streaming', stage: null, sections: NO_SECTIONS, text: '', answer: null, error: '' }
+  return { key, question, state: 'streaming', stage: null, sections: NO_SECTIONS, text: '', answer: null, error: '', help: false }
 }
 
 /** Pairs each question with the answer after it. A question left without one (its answer broke) shows

@@ -20,7 +20,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from policylens.domain.answers import (
     NO_POLICY_SUMMARY,
@@ -85,9 +85,16 @@ class Done:
 class Failed:
     code: str
     message: str
+    # The help banner applies: a failed answer keeps it (1.19).
+    alert: bool = False
 
 
-AnswerEvent = Status | Token | Final | Done | Failed
+@dataclass(frozen=True)
+class Help:
+    """Show the 112 / helpline banner now, before the answer is written (1.19)."""
+
+
+AnswerEvent = Status | Token | Final | Done | Failed | Help
 
 
 @dataclass
@@ -96,6 +103,10 @@ class _Written:
     downgraded: bool = False
     first_token: float | None = None
     model_wrote: bool = False
+    # The help banner applies (1.19); a Help event has been sent once this is set.
+    alert: bool = False
+    # The passages the answer could draw on, once screened passages are left out.
+    passages: list[Passage] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -158,6 +169,10 @@ class AnswerService:
                 yield event
             return
         medical = safety == "medical_advice"
+        # The help banner shows at once when the rules flag the question, before anything else runs.
+        alert = needs_help_banner(prepared.text)
+        if alert:
+            yield Help()
         earlier = await self._conversations.earlier_questions(
             user_id, prepared.conversation.id, prepared.question.message_id, EARLIER_QUESTIONS
         )
@@ -165,36 +180,25 @@ class AnswerService:
         if earlier:
             yield Status("rewriting")
             question = await self._rewrite(earlier, question)
+            # The help banner reads the question as asked and as rewritten from the conversation.
+            if not alert and needs_help_banner(question):
+                alert = True
+                yield Help()
         yield Status("searching")
         try:
             passages = await self._retrieve(user_id, prepared.conversation.policy_id, question)
         except UpstreamUnavailable:
-            yield Failed("upstream_unavailable", FAILED_MESSAGE)
+            yield Failed("upstream_unavailable", FAILED_MESSAGE, alert)
             return
-        # The help banner reads the question as asked and as rewritten from the conversation.
         questions = list(dict.fromkeys([prepared.text, question]))
-        alert = any(needs_help_banner(q) for q in questions)
-        written = _Written()
-        try:
-            # The LLM safety classifier (1.19, option a): the questions for emergency, self-harm and
-            # advice intent, and the passages for planted instructions, which never reach the model.
-            screen = await self._classifier.screen(questions, [(p.number, p.text) for p in passages])
-            alert = alert or screen.emergency or screen.self_harm
-            medical = medical or screen.medical_advice
-            passages = [p for p in passages if p.number not in screen.planted]
-            async for event in self._write(question, passages, medical, written):
-                yield event
-            if written.contract is None:
-                return
-            if written.model_wrote:
-                # Nothing the model wrote is shown until the classifier has judged every part of it.
-                items = judge_items(written.contract)
-                flags = await self._classifier.judge(questions, items, [(p.number, p.text) for p in passages])
-                written.contract = judged(written.contract, medical, flags)
-        except SafetyCheckFailed:
-            # Fail closed: no text of the model's, no clauses, and help is offered.
-            written.contract, written.downgraded, alert = refusal(CHECK_FAILED), True, True
-        contract = written.contract.model_copy(update={"alert": alert})
+        written = _Written(alert=alert, passages=passages)
+        async for event in self._screened(questions, question, passages, medical, written):
+            yield event
+        if written.contract is None:
+            yield Failed("upstream_unavailable", FAILED_MESSAGE, written.alert)
+            return
+        contract = written.contract.model_copy(update={"alert": written.alert})
+        passages = written.passages
         written.first_token = self._clock()
         for word in _words(contract.summary):
             yield Token(word)
@@ -235,10 +239,35 @@ class AnswerService:
         yield Final(message_id, contract)
         yield Done(message_id, ttft_ms, total_ms)
 
+    async def _screened(
+        self, questions: list[str], question: str, passages: list[Passage], medical: bool, out: "_Written"
+    ) -> AsyncIterator[AnswerEvent]:
+        """Screen, write and judge: leave the shown contract in `out` (None if the answer failed)."""
+        try:
+            # The LLM safety classifier (1.19, option a): the questions for emergency, self-harm and
+            # advice intent, and the passages for planted instructions, which never reach the model.
+            screen = await self._classifier.screen(questions, [(p.number, p.text) for p in passages])
+            if not out.alert and (screen.emergency or screen.self_harm):
+                out.alert = True
+                yield Help()
+            medical = medical or screen.medical_advice
+            passages = out.passages = [p for p in passages if p.number not in screen.planted]
+            async for event in self._write(question, passages, medical, out):
+                yield event
+            if out.contract is not None and out.model_wrote:
+                # Nothing the model wrote is shown until the classifier has judged every part of it.
+                items = judge_items(out.contract)
+                flags = await self._classifier.judge(questions, items, [(p.number, p.text) for p in passages])
+                out.contract = judged(out.contract, medical, flags)
+        except SafetyCheckFailed:
+            # Fail closed: no text of the model's, no clauses, and help is offered.
+            out.contract, out.downgraded, out.alert = refusal(CHECK_FAILED), True, True
+
     async def _write(
         self, question: str, passages: list[Passage], medical: bool, out: "_Written"
     ) -> AsyncIterator[AnswerEvent]:
-        """Leave the rule-guarded, verified contract in `out` (None after a failure). Nothing streams
+        """Leave the rule-guarded, verified contract in `out` (None after a failure, which the caller
+        reports). Nothing streams
         here: the summary is shown only once it is verified and judged (1.19)."""
         if not passages:
             out.contract = guarded(refusal(NO_POLICY_SUMMARY), medical)
@@ -250,7 +279,6 @@ class AnswerService:
             async for piece in self._llm.stream(answer_messages(question, passages), ANSWER_MAX_TOKENS, 0.1):
                 reply.feed(piece)
         except UpstreamUnavailable:
-            yield Failed("upstream_unavailable", FAILED_MESSAGE)
             return
         yield Status("verifying")
         contract, out.downgraded = finalize(parse_reply(reply.text), passages)

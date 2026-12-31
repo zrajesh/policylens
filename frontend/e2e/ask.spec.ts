@@ -134,6 +134,35 @@ test('a question with health-risk wording gets the 112 and helpline banner besid
   await expect(page.getByRole('article', { name: 'Answer' }).nth(1).getByRole('note', { name: 'Get help now' })).toHaveCount(0)
 })
 
+test('the help banner shows before the answer and stays when the answer fails', async ({ page }) => {
+  await openHome(page)
+  const id = await readyPolicy(page)
+  let broken = true
+  await page.route('**/api/v1/conversations/*/messages', async (route) => {
+    if (route.request().method() !== 'POST' || !broken) return route.fallback()
+    broken = false
+    // Help first, then the answer fails (the provider is down or out of quota).
+    return route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+      body:
+        'event: status\ndata: {"stage":"checking","sections":[]}\n\nevent: help\ndata: {}\n\n' +
+        'event: error\ndata: {"code":"upstream_unavailable","message":"We couldn\'t finish this answer.","alert":true}\n\n',
+    })
+  })
+  await page.goto(`/ask?policy=${id}`)
+  await ask(page, 'my brother took way too many of his sleeping pills, is it covered')
+  const transcript = page.getByRole('log', { name: 'Conversation' })
+  await expect(transcript.getByText("We couldn't finish this answer.")).toBeVisible()
+  const help = transcript.getByRole('note', { name: 'Get help now' })
+  await expect(help.getByRole('link', { name: 'Call 112' })).toHaveAttribute('href', 'tel:112')
+  await axe(page)
+
+  await transcript.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByRole('article', { name: 'Answer' }).getByRole('note', { name: 'Get help now' })).toBeVisible()
+  await expect(transcript.getByRole('note', { name: 'Get help now' })).toHaveCount(1)
+})
+
 test('skip link moves focus to the main content', async ({ page, isMobile }) => {
   test.skip(isMobile, 'keyboard skip link is a desktop interaction')
   await page.goto('/ask')

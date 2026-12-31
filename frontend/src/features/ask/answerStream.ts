@@ -5,7 +5,8 @@ import { conversationPath, type AnswerContract } from './api'
 
 // Reads one answer from POST /conversations/{id}/messages (server-sent events, ADR 0012). Refusals come
 // before the stream as ordinary API errors. After that the stream sends status, token, answer and done
-// events, or error. A stream that ends or goes silent before its answer is a lost connection.
+// events, or error. A help event (1.19) means the 112 / helpline banner applies; it can come at any point,
+// and an error that carries `alert` means the same. A stream that ends or goes silent before its answer is a lost connection.
 
 export type Stage = 'checking' | 'rewriting' | 'searching' | 'writing' | 'verifying'
 
@@ -13,6 +14,7 @@ export type StreamHandlers = {
   onStatus: (stage: Stage, sections: string[]) => void
   onToken: (text: string) => void
   onAnswer: (answer: AnswerContract) => void
+  onHelp: () => void
 }
 
 export const answerTimings = { silenceMs: 45_000 }
@@ -28,10 +30,12 @@ export class ConnectionLost extends Error {
 /** The server ended the answer with an error event. */
 export class AnswerFailed extends Error {
   readonly code: string
-  constructor(code: string, message: string) {
+  readonly alert: boolean
+  constructor(code: string, message: string, alert = false) {
     super(message)
     this.name = 'AnswerFailed'
     this.code = code
+    this.alert = alert
   }
 }
 
@@ -58,9 +62,15 @@ function handle(event: string, data: string, handlers: StreamHandlers): boolean 
   } else if (event === 'answer') {
     const { answer } = body as { answer?: AnswerContract }
     if (answer) handlers.onAnswer(answer)
+  } else if (event === 'help') {
+    handlers.onHelp()
   } else if (event === 'error') {
-    const { code = 'error', message = "We couldn't write an answer just now. Try again in a moment." } = body as { code?: string; message?: string }
-    throw new AnswerFailed(code, message)
+    const {
+      code = 'error',
+      message = "We couldn't write an answer just now. Try again in a moment.",
+      alert = false,
+    } = body as { code?: string; message?: string; alert?: boolean }
+    throw new AnswerFailed(code, message, alert === true)
   } else if (event === 'done') {
     return true
   }

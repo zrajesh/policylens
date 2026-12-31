@@ -1,5 +1,6 @@
 import { RotateCw, Square } from 'lucide-react'
 import AnswerBlock from './AnswerBlock'
+import HelpBanner from './HelpBanner'
 import StatusLine from './StatusLine'
 import type { Turn } from './turns'
 
@@ -33,12 +34,17 @@ function Partial({ text }: { text: string }) {
 }
 
 function Reply({ turn, documentNames, busy, onFollowUp, onRetry, onStop }: Props) {
-  const { key, state, stage, sections, text, answer, error } = turn
+  const { key, state, stage, sections, text, answer, error, help } = turn
+  // Until an answer arrives (or when none does), the help banner stands on its own (1.19).
+  const banner = help ? <HelpBanner /> : null
   switch (state) {
     case 'streaming':
       return (
-        <div aria-busy="true" className="flex flex-col gap-2">
-          {text ? <Partial text={text} /> : <StatusLine stage={stage} sections={sections} />}
+        <div className="flex flex-col gap-2">
+          {banner}
+          <div aria-busy="true" className="flex flex-col gap-2">
+            {text ? <Partial text={text} /> : <StatusLine stage={stage} sections={sections} />}
+          </div>
           <div>
             <button
               type="button"
@@ -52,10 +58,17 @@ function Reply({ turn, documentNames, busy, onFollowUp, onRetry, onStop }: Props
         </div>
       )
     case 'done':
-      return answer ? <AnswerBlock answer={answer} documentNames={documentNames} onFollowUp={onFollowUp} busy={busy} /> : <Partial text={text} />
+      if (answer) return <AnswerBlock answer={answer} documentNames={documentNames} onFollowUp={onFollowUp} busy={busy} />
+      return (
+        <div>
+          {banner}
+          <Partial text={text} />
+        </div>
+      )
     case 'lost':
       return (
         <div>
+          {banner}
           <Partial text={text} />
           <RetryLine message="Connection lost." onRetry={() => onRetry(key)} />
         </div>
@@ -63,6 +76,7 @@ function Reply({ turn, documentNames, busy, onFollowUp, onRetry, onStop }: Props
     case 'failed':
       return (
         <div>
+          {banner}
           <Partial text={text} />
           <RetryLine message={error} onRetry={() => onRetry(key)} />
         </div>
@@ -70,6 +84,7 @@ function Reply({ turn, documentNames, busy, onFollowUp, onRetry, onStop }: Props
     case 'stopped':
       return (
         <div>
+          {banner}
           <Partial text={text} />
           <RetryLine message="You stopped this answer." onRetry={() => onRetry(key)} />
         </div>

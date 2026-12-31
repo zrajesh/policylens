@@ -103,3 +103,7 @@ Minor findings from evaluations, to handle after the MVP (feature M.1 reviews th
   model; a sentence-level grounding check could let checked sentences stream earlier.
 - In dark theme the follow-up chips under an answer keep a light background with teal text (1.19
   evaluation 4, minor; predates 1.19).
+- `scripts/safety_eval_live.py --budget N` counts classifier calls, not ledger requests; with retries one
+  call can spend 3 requests, so a run is held back only by the daily ledger (1.19 evaluation 5, minor).
+- On Ask (desktop) the sidebar's Recent conversations can still say "No conversations yet." after a
+  conversation exists (1.19 evaluation 5, minor).
