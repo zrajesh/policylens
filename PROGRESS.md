@@ -1,9 +1,9 @@
 # Build progress
 
-Status: WAITING
+Status: IN PROGRESS
 Lock:
 Last run: 2026-12-30T08:10Z
-No-progress runs: 2
+No-progress runs: 0
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
 `DONE` (everything verified). A change to `WAITING` or `DONE` on `main` opens a notice issue.
@@ -86,6 +86,13 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Change requests from the owner
 
+- 2026-12-31 (open; the owner chose the longer timeout for the Dec 30 probe blocker): allow a 10 s attempt
+  timeout on Gemini. In `policylens/core/settings.py` set the Gemini default of `LLM_ATTEMPT_TIMEOUT_S` to 10
+  (OpenAI stays 1.5 s, so 0.3's 2 s rule still holds there; 10 is within `LLM_FIRST_TOKEN_S` 25), cover it with a
+  test, and add a revision to ADR 0018 noting the owner approved this departure for Gemini on the free tier.
+  Then carry on with the 2026-12-29 plan from step 3: probe once (`--probe`), evaluate 1.19 within the day's
+  budget, then M.1. If the probe still times out at 10 s, stop: record the times under Blockers and set WAITING.
+
 - 2026-12-29 (open; the owner, in the build session after the quota ran out): wait for the Gemini quota to
   reset, do the rest of the work meanwhile, then evaluate, without using up the free tier. Plan, in order:
   1. **Gate: no Gemini request before 2026-12-30T08:05Z** (the free tier resets at midnight Pacific, 08:00
@@ -130,7 +137,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Blockers
 
-- 2026-12-30T08:15Z: **Status WAITING. Gemini doesn't answer within the 1.5 s attempt limit, so 1.19 can't be evaluated.** The probe (`APP_ENV=development uv run python scripts/safety_eval_live.py --probe`, model `gemini-3.8-flash`) made 4 attempts at 08:11:41-08:11:46Z, each cut off at 1.5 s with no first token ("provider call gave up (timed out)"), 6.2 s in all; the safety check failed closed. Ledger: 4 of 18 requests used today, 14 left. No further request was sent. The plan's step 3 makes this the owner's call: raising `LLM_ATTEMPT_TIMEOUT_S` departs from 0.3's 2 s rule. Owner: either allow a longer attempt timeout for the safety classifier (e.g. `LLM_ATTEMPT_TIMEOUT_S=10`, which the 25 s first-token wait of ADR 0018 already anticipates), or switch to a faster model or a paid tier, then set Status to `IN PROGRESS`. The next run probes again and evaluates 1.19 with the 14 requests left today (or 18 after the 08:00Z reset).
+- 2026-12-30T08:15Z: (handled 2026-12-31: the owner allowed a 10 s attempt timeout on Gemini, see Change requests) **Status WAITING. Gemini doesn't answer within the 1.5 s attempt limit, so 1.19 can't be evaluated.** The probe (`APP_ENV=development uv run python scripts/safety_eval_live.py --probe`, model `gemini-3.8-flash`) made 4 attempts at 08:11:41-08:11:46Z, each cut off at 1.5 s with no first token ("provider call gave up (timed out)"), 6.2 s in all; the safety check failed closed. Ledger: 4 of 18 requests used today, 14 left. No further request was sent. The plan's step 3 makes this the owner's call: raising `LLM_ATTEMPT_TIMEOUT_S` departs from 0.3's 2 s rule. Owner: either allow a longer attempt timeout for the safety classifier (e.g. `LLM_ATTEMPT_TIMEOUT_S=10`, which the 25 s first-token wait of ADR 0018 already anticipates), or switch to a faster model or a paid tier, then set Status to `IN PROGRESS`. The next run probes again and evaluates 1.19 with the 14 requests left today (or 18 after the 08:00Z reset).
 - 2026-12-29T16:50Z: (handled 20:45Z: the owner chose to wait for the daily reset; the request budget of ADR 0018 and the plan under Change requests fit the evaluation into 18 requests a day) **The Gemini free tier can't run the 1.19 evaluation as it was.** Authentication through the proxy works (GET `/v1beta/openai/models`: 200). Chat calls to `gemini-3.8-flash`, spaced 40-70 s apart, returned 503 `UNAVAILABLE` "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", timed out after 90-100 s, or returned 429 `RESOURCE_EXHAUSTED`: first "Generate content requests per minute limit exceeded on Free Tier" (limit 5), then "Generate content requests per day limit exceeded on Free Tier" (quotaId `GenerateRequestsPerDayPerProjectPerModel-FreeTier`, limit 20, retry in about 15 h). No call succeeded. The evaluation needs about 1,650 classifier calls (the three adversarial sets plus evaluation 4's findings), and the app makes 2+ calls per question, so 20 a day isn't enough even for M.1's walkthrough. Owner: turn on billing for the Gemini project (paid tier), or pick a model with spare quota and capacity (set `GEMINI_MODEL`), then set Status to `IN PROGRESS` and resume the schedule. Check first with `uv run python scripts/safety_eval_live.py --limit 3`: every line should show a real result, with no "provider call gave up".
 
 - 2026-12-28T16:35Z: **Status WAITING. 1.19 (safety guardrails) is built with the LLM safety classifier (option a) but can't be evaluated: `OPENAI_API_KEY` is not set in the cloud build environment**, and your change request says the evaluation must run with a real key (without one the classifier is simulated by the rules, which evaluation 4 already failed). Code e6a5986, CI green. Owner: add `OPENAI_API_KEY` to the cloud environment's environment variables (optionally check it first with `OPENAI_API_KEY=... uv run python scripts/safety_eval_live.py`), set Status to `IN PROGRESS` and resume the schedule; the next run evaluates 1.19, then M.1.
