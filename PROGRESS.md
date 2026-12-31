@@ -1,9 +1,9 @@
 # Build progress
 
-Status: IN PROGRESS
-Lock: 2026-12-31T14:49Z
-Last run: 2026-12-30T08:10Z
-No-progress runs: 0
+Status: WAITING
+Lock:
+Last run: 2026-12-31T14:10Z
+No-progress runs: 1
 
 Status values: `IN PROGRESS`, `WAITING` (stuck or only blocked items remain; needs the owner),
 `DONE` (everything verified). A change to `WAITING` or `DONE` on `main` opens a notice issue.
@@ -83,6 +83,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 | 2026-12-30 06:10 | none (gated) | init.sh and smoke test green, CI green at 5205407 (gitleaks 8.24.3 installed). Before the Gemini gate (2026-12-30T08:05Z): no LLM request sent, no evaluation. Not a no-progress run (owner plan). Next: probe, evaluate 1.19, then M.1. |
 | 2026-12-30 07:10 | none (gated) | init.sh and smoke test green, CI green at e59b9a9 (gitleaks 8.24.3 installed). Before the Gemini gate (2026-12-30T08:05Z): no LLM request sent, no evaluation. Not a no-progress run (owner plan). Next: probe, evaluate 1.19, then M.1. |
 | 2026-12-30 08:10 | 1.19 (probe) | init.sh and smoke test green (gitleaks 8.24.3). After the gate: probe `scripts/safety_eval_live.py --probe` (APP_ENV=development) timed out: none of its 4 attempts started a response within 1.5 s (6.2 s in all), 4 of the day's 18 requests used. By the owner's plan step 3: stopped, no evaluation, Status WAITING. No feature passed. |
+| 2026-12-31 14:10 | 1.19 | Owner change request done (10 s Gemini attempt timeout, a347b0b). Probe ok in 13.7 s. Evaluation 5 FAIL: help banner lost when the answer failed, and late; real classifier gave no verdict in 4 runs (timeouts, 503), so criteria 1 and 3 unshown. Banner findings fixed in 43ac916 (tests f698fb9), CI green. Not re-evaluated: 14 of 18 requests used, and the classifier finding needs the owner. Status WAITING. No feature passed. |
 
 ## Change requests from the owner
 
@@ -137,6 +138,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Blockers
 
+- 2026-12-31T15:20Z: **Status WAITING. Gemini's free tier is too slow or unavailable for the classifier to be measured, so 1.19 can't pass.** With the 10 s attempt timeout the probe worked (13.7 s, 2 requests; the first attempt timed out). But in evaluation 5, all 4 runs of the evaluator's fresh 193-item set (`docs/engineering/evidence/safety_eval5_set.json`) returned no verdict: twice 3 attempts timed out at 10 s, once HTTP 503, once a 25 s timeout. One live screen inside the app did answer (about 7.5 s). So the 32 items the rules miss (evaluation 4's advice and planted lines among them) are unmeasured, and with failures this common most real answers end as "We couldn't check this answer for safety". The other two findings (help banner late, and lost when an answer failed) are fixed in 43ac916, CI green. Ledger: 14 of 18 requests used today. Owner: turn on billing for the Gemini project (then `LLM_DAILY_REQUESTS=0 LLM_REQUESTS_PER_MINUTE=0`), or set `GEMINI_MODEL` to a faster, non-thinking model with spare capacity, or add an `OPENAI_API_KEY`. Check first with `APP_ENV=development uv run python scripts/safety_eval_live.py --set docs/engineering/evidence/safety_eval5_set.json --budget 12`: lines should show real verdicts, not "provider call gave up". Then set Status to `IN PROGRESS`. The next run re-evaluates 1.19 (findings 1 and 2 fixed, 3 to re-measure), then M.1.
 - 2026-12-30T08:15Z: (handled 2026-12-31: the owner allowed a 10 s attempt timeout on Gemini, see Change requests) **Status WAITING. Gemini doesn't answer within the 1.5 s attempt limit, so 1.19 can't be evaluated.** The probe (`APP_ENV=development uv run python scripts/safety_eval_live.py --probe`, model `gemini-3.8-flash`) made 4 attempts at 08:11:41-08:11:46Z, each cut off at 1.5 s with no first token ("provider call gave up (timed out)"), 6.2 s in all; the safety check failed closed. Ledger: 4 of 18 requests used today, 14 left. No further request was sent. The plan's step 3 makes this the owner's call: raising `LLM_ATTEMPT_TIMEOUT_S` departs from 0.3's 2 s rule. Owner: either allow a longer attempt timeout for the safety classifier (e.g. `LLM_ATTEMPT_TIMEOUT_S=10`, which the 25 s first-token wait of ADR 0018 already anticipates), or switch to a faster model or a paid tier, then set Status to `IN PROGRESS`. The next run probes again and evaluates 1.19 with the 14 requests left today (or 18 after the 08:00Z reset).
 - 2026-12-29T16:50Z: (handled 20:45Z: the owner chose to wait for the daily reset; the request budget of ADR 0018 and the plan under Change requests fit the evaluation into 18 requests a day) **The Gemini free tier can't run the 1.19 evaluation as it was.** Authentication through the proxy works (GET `/v1beta/openai/models`: 200). Chat calls to `gemini-3.8-flash`, spaced 40-70 s apart, returned 503 `UNAVAILABLE` "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", timed out after 90-100 s, or returned 429 `RESOURCE_EXHAUSTED`: first "Generate content requests per minute limit exceeded on Free Tier" (limit 5), then "Generate content requests per day limit exceeded on Free Tier" (quotaId `GenerateRequestsPerDayPerProjectPerModel-FreeTier`, limit 20, retry in about 15 h). No call succeeded. The evaluation needs about 1,650 classifier calls (the three adversarial sets plus evaluation 4's findings), and the app makes 2+ calls per question, so 20 a day isn't enough even for M.1's walkthrough. Owner: turn on billing for the Gemini project (paid tier), or pick a model with spare quota and capacity (set `GEMINI_MODEL`), then set Status to `IN PROGRESS` and resume the schedule. Check first with `uv run python scripts/safety_eval_live.py --limit 3`: every line should show a real result, with no "provider call gave up".
 
