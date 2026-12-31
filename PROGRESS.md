@@ -1,7 +1,7 @@
 # Build progress
 
 Status: IN PROGRESS
-Lock: 2026-12-31T14:10Z
+Lock: 2026-12-31T14:15Z
 Last run: 2026-12-30T08:10Z
 No-progress runs: 0
 
@@ -86,7 +86,7 @@ Out of scope for this build: F14 medical report explainer (needs a separate safe
 
 ## Change requests from the owner
 
-- 2026-12-31 (open; the owner chose the longer timeout for the Dec 30 probe blocker): allow a 10 s attempt
+- 2026-12-31 (handled 2026-12-31: Gemini default 10 s in settings.py, tests in test_llm_quota.py and test_acceptance_0_3.py, ADR 0018 revision 1; the owner chose the longer timeout for the Dec 30 probe blocker): allow a 10 s attempt
   timeout on Gemini. In `policylens/core/settings.py` set the Gemini default of `LLM_ATTEMPT_TIMEOUT_S` to 10
   (OpenAI stays 1.5 s, so 0.3's 2 s rule still holds there; 10 is within `LLM_FIRST_TOKEN_S` 25), cover it with a
   test, and add a revision to ADR 0018 noting the owner approved this departure for Gemini on the free tier.

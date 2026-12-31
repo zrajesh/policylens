@@ -314,6 +314,16 @@ def test_gemini_defaults_fit_its_free_tier(env: pytest.MonkeyPatch) -> None:
     assert (s.llm_reasoning_effort, s.llm_thinking_tokens) == ("low", 2048)
 
 
+def test_gemini_waits_10_s_per_attempt_and_openai_keeps_the_2_s_rule(env: pytest.MonkeyPatch) -> None:
+    env.setenv("GEMINI_API_KEY", "placeholder")
+    gemini = Settings()
+    assert gemini.llm_attempt_timeout_s == 10.0
+    assert gemini.llm_attempt_timeout_s <= gemini.llm_first_token_s
+    env.delenv("GEMINI_API_KEY")
+    env.setenv("OPENAI_API_KEY", "placeholder")
+    assert Settings().llm_attempt_timeout_s == 1.5
+
+
 def test_openai_defaults_are_unchanged(env: pytest.MonkeyPatch) -> None:
     env.setenv("OPENAI_API_KEY", "placeholder")
     s = Settings()
@@ -361,7 +371,7 @@ async def test_the_gemini_llm_uses_the_budget_and_a_longer_first_token_wait(env:
     server = Server()
     providers = build_providers(Settings(), transport=httpx.MockTransport(server))
     llm_policy = providers.llm.policy
-    assert (llm_policy.deadline_s, llm_policy.timeout_s, llm_policy.retries) == (25.0, 1.5, 3)
+    assert (llm_policy.deadline_s, llm_policy.timeout_s, llm_policy.retries) == (25.0, 10.0, 3)
     assert await providers.llm.complete([{"role": "user", "content": "hi"}]) == "ok"
     with pytest.raises(UpstreamUnavailable):
         await providers.llm.complete([{"role": "user", "content": "hi"}])

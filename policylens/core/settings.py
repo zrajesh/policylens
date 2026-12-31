@@ -144,8 +144,9 @@ class Settings:
     )
     # Time to the first streamed token, retries included, and the number of retries.
     llm_first_token_s: float = field(default_factory=lambda: _llm_float("LLM_FIRST_TOKEN_S", 2.0, 25.0))
-    # Each attempt's wait for the response to start: at most 2 s on the request path by default (0.3).
-    llm_attempt_timeout_s: float = field(default_factory=lambda: _llm_float("LLM_ATTEMPT_TIMEOUT_S", 1.5, 1.5))
+    # Each attempt's wait for the response to start: at most 2 s on the request path on OpenAI (0.3). On
+    # Gemini's free tier the owner approved 10 s, since a thinking model starts its reply late (ADR 0018).
+    llm_attempt_timeout_s: float = field(default_factory=lambda: _llm_float("LLM_ATTEMPT_TIMEOUT_S", 1.5, 10.0))
     llm_retries: int = field(default_factory=lambda: _llm_int("LLM_RETRIES", 3, 3))
     llm_reasoning_effort: str = field(default_factory=lambda: _llm_default("LLM_REASONING_EFFORT", "", "low"))
     llm_thinking_tokens: int = field(default_factory=lambda: _llm_int("LLM_THINKING_TOKENS", 0, 2048))

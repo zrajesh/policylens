@@ -182,18 +182,24 @@ def all_keys(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Settings:
     return Settings()
 
 
-def test_every_adapter_has_a_bounded_timeout_and_three_retries(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    for settings in (all_keys(monkeypatch, tmp_path),):
-        providers = build_providers(settings)
-        for cap in CAPABILITIES:
-            adapter = getattr(providers, cap)
-            assert adapter.provider != "simulator", cap
-            policy: RetryPolicy = adapter.policy
-            assert policy.retries == 3, cap
-            assert 0 < policy.timeout_s, cap
-            if adapter.request_path:
-                assert policy.timeout_s <= 2.0, cap
-            assert policy.base_delay_s > 0 and policy.max_delay_s >= policy.base_delay_s, cap
+# On Gemini's free tier the owner approved 10 s per LLM attempt (ADR 0018, revision 1); elsewhere 2 s holds.
+@pytest.mark.parametrize(("llm_key", "llm_limit_s"), [("OPENAI_API_KEY", 2.0), ("GEMINI_API_KEY", 10.0)])
+def test_every_adapter_has_a_bounded_timeout_and_three_retries(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, llm_key: str, llm_limit_s: float
+) -> None:
+    all_keys(monkeypatch, tmp_path)
+    for other in {"OPENAI_API_KEY", "GEMINI_API_KEY"} - {llm_key}:
+        monkeypatch.delenv(other, raising=False)
+    providers = build_providers(Settings())
+    for cap in CAPABILITIES:
+        adapter = getattr(providers, cap)
+        assert adapter.provider != "simulator", cap
+        policy: RetryPolicy = adapter.policy
+        assert policy.retries == 3, cap
+        assert 0 < policy.timeout_s, cap
+        if adapter.request_path:
+            assert policy.timeout_s <= (llm_limit_s if cap == "llm" else 2.0), cap
+        assert policy.base_delay_s > 0 and policy.max_delay_s >= policy.base_delay_s, cap
 
 
 OK_BODIES: dict[str, Callable[[httpx.Request], httpx.Response]] = {

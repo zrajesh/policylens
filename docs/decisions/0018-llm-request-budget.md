@@ -47,3 +47,10 @@ check as "caught", so its output looked perfect.
 - If Gemini only sends response headers after it has finished thinking, 1.5 s per attempt is too short. The
   first probe shows this; the owner then decides whether to raise `LLM_ATTEMPT_TIMEOUT_S` (a departure
   from 0.3's rule for this provider) or choose a non-thinking model.
+
+## Revision 1 (2026-12-31): 10 s per attempt on Gemini
+
+The 2026-12-30 probe showed the case above: four attempts on `gemini-3.8-flash` each cut off at 1.5 s
+with no response started. The owner approved a departure from feature 0.3's 2 s rule for Gemini on the
+free tier: its default `LLM_ATTEMPT_TIMEOUT_S` is now 10 s (within `LLM_FIRST_TOKEN_S`, 25 s). On OpenAI
+it stays 1.5 s, so 0.3's rule holds there. A paid tier or a non-thinking model should bring it back down.
